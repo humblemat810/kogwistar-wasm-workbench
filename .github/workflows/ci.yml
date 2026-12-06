@@ -87,6 +87,15 @@ jobs:
       - name: Run the native parity gate
         run: npm run test:parity
 
+      - name: Run the workbench unit tests
+        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked
+
+      - name: Run the render model tests
+        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --test render_model --locked
+
+      - name: Run the mutation matrix
+        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --test mutation --locked
+
       - name: Verify the browser proof
         env:
           PLAYWRIGHT_MODULE: playwright
