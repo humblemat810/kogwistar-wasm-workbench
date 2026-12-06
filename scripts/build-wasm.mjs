@@ -31,7 +31,8 @@ function lockFileFor(crateDir) {
 
 function bindgenVersion(crateDir) {
   const lock = lockFileFor(crateDir)
-  const match = lock.match(/name = "wasm-bindgen"\nversion = "([^"]+)"/)
+  // The line ending depends on the checkout: a Windows clone has CRLF.
+  const match = lock.match(/name = "wasm-bindgen"\r?\nversion = "([^"]+)"/)
   if (!match) throw new Error(`cannot resolve the wasm-bindgen version from ${crateDir}/Cargo.lock`)
   return match[1]
 }
