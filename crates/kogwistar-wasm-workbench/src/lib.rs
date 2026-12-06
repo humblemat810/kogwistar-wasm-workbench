@@ -26,6 +26,10 @@ pub mod render_model;
 
 pub mod fragment;
 
+pub mod mutation;
+
+pub mod proposal;
+
 pub mod telemetry;
 
 use transport::PgliteWasmTransport;
