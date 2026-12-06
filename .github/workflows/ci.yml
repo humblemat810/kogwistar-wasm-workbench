@@ -16,10 +16,10 @@ concurrency:
 
 env:
   # The browser layer consumes the core and the application as sibling
-  # checkouts. The core pin is the branch that carries the browser-readiness
-  # work; move it to the core main branch once that work merges.
-  KOGWISTAR_REVISION: feature/wasm-browser-readiness
-  KOGWISTAR_LLM_WIKI_REVISION: bdb4ca2f796b285b3fdef6292dae98048559171e
+  # checkouts. Both pins are immutable merge commits, so a merge cannot move
+  # the gate under its own feet.
+  KOGWISTAR_REVISION: 163b2f4f9644f15ed22164dc69c70a2de96898a6
+  KOGWISTAR_LLM_WIKI_REVISION: ee6fde84e30e6b9c23fe5a6aff5358ef79bdb50e
 
 jobs:
   browser-readiness:
