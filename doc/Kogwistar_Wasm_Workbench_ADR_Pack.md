@@ -306,6 +306,43 @@ memory semantics remain in the shared Rust and Core contracts.
   HTTP EventSource connection.
 - A consuming application must use the htmx 2 SSE extension contract.
 
+# ADR-WBW-007 -- One writer fences each namespace
+
+**Status:** Accepted
+**Decision scope:** Browser synchronization and write ownership.
+
+## Context
+
+Core event sequences are namespace-local and monotonic. A browser PGlite
+projection can replay those events, but a shared namespace cannot safely have
+an independent server writer and an independent browser writer. A lost tab or
+stale worker can also continue using an old authority after ownership has
+moved.
+
+## Decision
+
+Each namespace has one effect owner and at most one active writer lease. The
+lease carries a monotonically increasing epoch, and the effect owner fences
+the previous epoch before granting a new writer. Browsers without that lease
+are projection-only consumers.
+
+Consumers advance a durable namespace-local cursor. A gap stops progress, a
+replay is idempotent recovery, and the event append, projection update and
+cursor advance share the local Core transaction. Browser storage durability
+is reported separately from SQL transaction atomicity.
+
+The wire details and failure cases are defined in
+`doc/browser_sync_protocol.md`.
+
+## Consequences
+
+- Two browser tabs cannot silently become concurrent writers.
+- A stale worker is rejected by epoch instead of relying on tab liveness.
+- The browser cannot mint broader authority; the effect owner derives the
+  `DelegationAuthorityV1` from the parent authority.
+- The protocol still requires native and browser execution tests before it is
+  a runtime capability claim.
+
 # Phases
 
 ## Phase 1 -- The browser workbench runtime (first slice)

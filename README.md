@@ -48,6 +48,7 @@ npm run test:audit                # the native/browser parity gate
 ## Documentation
 
 - `doc/Kogwistar_Wasm_Workbench_ADR_Pack.md` — the decisions and the phases.
+- `doc/browser_sync_protocol.md` — the single-writer browser sync protocol.
 - `doc/wasm_workbench_layer_goal.md` — the goal this layer has to satisfy.
 
 The worker-backed SSE bridge uses htmx 2.0.8 and the official SSE extension

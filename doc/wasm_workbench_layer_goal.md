@@ -412,6 +412,26 @@ not expose.
 The same six browser checks also pass in Firefox. This is additional
 compatibility evidence; the frozen denominator remains twelve.
 
+# Eighth slice: the single-writer browser sync protocol
+
+The protocol decision is recorded in `doc/browser_sync_protocol.md` and
+ADR-WBW-007. It reuses the Core event sequence, replay cursor, transaction
+and delegation contracts. It does not add a JavaScript graph or event model.
+
+The decision fixes these invariants:
+
+1. one effect owner and at most one active writer lease per namespace;
+2. a monotonically increasing epoch fences a stale writer;
+3. a browser without the lease is projection-only;
+4. a consumer advances a durable namespace-local cursor;
+5. a gap stops progress and a replay is idempotent recovery;
+6. event append, projection update and cursor advance share one transaction;
+7. the browser never expands its delegated authority;
+8. SQL atomicity and browser-storage durability remain separate claims.
+
+**State:** protocol defined; serializable types, native tests and browser
+execution are still open. This slice is not counted as a runtime pass.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
