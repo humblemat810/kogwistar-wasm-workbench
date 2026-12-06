@@ -57,6 +57,10 @@ jobs:
       - name: Install the browser dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Install the core PGlite server dependencies
+        working-directory: kogwistar/scripts/pglite
+        run: npm ci --no-audit --no-fund
+
       - name: Install Playwright
         run: npx playwright install --with-deps chromium firefox
 
