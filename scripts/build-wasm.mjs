@@ -16,7 +16,7 @@ const repoRoot = resolve(here, '..')
 
 const TARGET = 'wasm32-unknown-unknown'
 const CRATES = [
-  { name: 'kogwistar-wasm-workbench', dir: 'crates/kogwistar-wasm-workbench', out: 'web/pkg' },
+  { name: 'kogwistar-wasm-workbench', dir: 'crates/kogwistar-wasm-workbench', out: 'browser/pkg' },
   { name: 'kogwistar-wasm-audit', dir: 'crates/kogwistar-wasm-audit', out: 'browser/pkg' },
 ]
 

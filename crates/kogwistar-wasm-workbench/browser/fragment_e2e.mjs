@@ -116,11 +116,15 @@ async function run() {
 
   try {
     const context = await browser.newContext()
+    context.on('serviceworker', (worker) => {
+      console.log(`service worker: ${worker.url()}`)
+    })
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', (error) => errors.push(String(error)))
     page.on('console', (message) => {
       if (message.type() === 'error') errors.push(message.text())
+      else console.log(`page console: ${message.type()}: ${message.text()}`)
     })
 
     await page.goto(base, { waitUntil: 'load' })
@@ -134,11 +138,15 @@ async function run() {
       { timeout: 120000 },
     )
     const health = await page.textContent('#health')
-    check('the service worker served the htmx request', health.includes('fragment-health'), health.trim())
     check(
       'the fragment was rendered by the shared Rust code',
       health.includes('the wasm fragment router is serving the browser'),
       health.trim(),
+    )
+    check(
+      'the service worker served the htmx request',
+      (await page.innerHTML('#health')).includes('fragment-health'),
+      await page.innerHTML('#health'),
     )
 
     // The graph fragment reads the bound PGlite database through the shared

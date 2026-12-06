@@ -193,6 +193,21 @@ pub fn browser_router() -> FragmentRouter {
         Arc::new(|_request: FragmentRequest| Box::pin(async move { render_graph_summary().await })),
     );
 
+    router.register(
+        "/fragment/entities",
+        Arc::new(|_request: FragmentRequest| Box::pin(async move { render_entity_list().await })),
+    );
+
+    router.register(
+        "/fragment/inspector",
+        Arc::new(|request: FragmentRequest| {
+            Box::pin(async move {
+                let id = request.param("id").unwrap_or_default().to_owned();
+                render_inspector(&id).await
+            })
+        }),
+    );
+
     router
 }
 
@@ -226,6 +241,116 @@ pub async fn render_graph_summary() -> Result<String, String> {
          <span class=\"node-id\">{}</span></div>",
         ids.len(),
         escape_html(&ids.join(", "))
+    ))
+}
+
+/// Read the graph projection records from the bound PGlite database.
+async fn read_projection(table: &str) -> Result<Vec<Map<String, Value>>, String> {
+    let transport = PgliteWasmTransport::new();
+    let read = GraphProjectionRead {
+        scope: GraphScope {
+            namespace: String::from(BROWSER_GRAPH_NAMESPACE),
+            workspace_id: None,
+            graph_space: None,
+        },
+        table: table.to_owned(),
+        ids: None,
+        metadata: MetadataFilter::default(),
+        limit: 100,
+    };
+    let statement =
+        kogwistar_store_pglite::graph_projection_records_statement(BROWSER_GRAPH_SCHEMA, &read)
+            .map_err(|error| error.to_string())?;
+    transport
+        .query(&statement)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Build the region payload the render model consumes from the PGlite rows.
+///
+/// The rows are what the Core read contract returned, so the payload carries
+/// the Core record shape verbatim.
+fn payload_from_rows(rows: &[Map<String, Value>], edge_rows: &[Map<String, Value>]) -> Value {
+    let nodes: Vec<Value> = rows
+        .iter()
+        .filter_map(|row| row.get("document").and_then(Value::as_str))
+        .filter_map(|text| serde_json::from_str(text).ok())
+        .collect();
+    let edges: Vec<Value> = edge_rows
+        .iter()
+        .filter_map(|row| row.get("document").and_then(Value::as_str))
+        .filter_map(|text| serde_json::from_str(text).ok())
+        .collect();
+    json!({ "nodes": nodes, "edges": edges })
+}
+
+/// Render the accessible entity list from the bound PGlite database.
+///
+/// The list is ordered by identifier and uses `role="list"` markup, so a
+/// screen reader announces it as a list regardless of the visual layout.
+pub async fn render_entity_list() -> Result<String, String> {
+    let nodes = read_projection("gke_nodes").await?;
+    let edges = read_projection("gke_edges").await?;
+    let payload = payload_from_rows(&nodes, &edges);
+    let entities = crate::render_model::build_render_entities(&payload);
+    let items: Vec<String> = entities
+        .iter()
+        .map(|entity| {
+            let kind = if entity.is_edge { "edge" } else { "node" };
+            format!(
+                "<li class=\"entity-list-item\" data-entity-id=\"{}\" data-kind=\"{}\">\
+                 <span class=\"entity-id\">{}</span> \
+                 <span class=\"entity-label\">{}</span></li>",
+                escape_html(&entity.id),
+                kind,
+                escape_html(&entity.id),
+                escape_html(&entity.label),
+            )
+        })
+        .collect();
+    Ok(format!(
+        "<ul class=\"entity-list\" role=\"list\" data-count=\"{}\">{}</ul>",
+        entities.len(),
+        items.join("")
+    ))
+}
+
+/// Render the inspector fragment for one entity.
+///
+/// The inspector carries the full Core record, so the provenance, lifecycle
+/// metadata and every other field the store returned are visible without
+/// leaving the browser.
+pub async fn render_inspector(id: &str) -> Result<String, String> {
+    if id.trim().is_empty() {
+        return Err("an entity identifier is required for the inspector".to_owned());
+    }
+    let nodes = read_projection("gke_nodes").await?;
+    let edges = read_projection("gke_edges").await?;
+    let payload = payload_from_rows(&nodes, &edges);
+    let entities = crate::render_model::build_render_entities(&payload);
+    let entity = entities
+        .iter()
+        .find(|entity| entity.id == id)
+        .ok_or_else(|| {
+            format!("no entity with the identifier {id:?} exists in the loaded regions")
+        })?;
+    let record_json =
+        serde_json::to_string_pretty(&entity.record).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "<div class=\"fragment-inspector\" data-entity-id=\"{}\">\
+         <h2 class=\"inspector-label\">{}</h2>\
+         <dl class=\"inspector-fields\">\
+         <dt>identifier</dt><dd>{}</dd>\
+         <dt>kind</dt><dd>{}</dd>\
+         </dl>\
+         <pre class=\"inspector-record\"><code>{}</code></pre>\
+         </div>",
+        escape_html(&entity.id),
+        escape_html(&entity.label),
+        escape_html(&entity.id),
+        if entity.is_edge { "edge" } else { "node" },
+        escape_html(&record_json),
     ))
 }
 

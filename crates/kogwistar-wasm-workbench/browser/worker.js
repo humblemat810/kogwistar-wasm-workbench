@@ -16,6 +16,9 @@ async function ensureRuntime(databaseName) {
     await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
     db = new PGlite(`idb://${databaseName}`);
     wasm.bind_database(db);
+    // The shared workload creates the graph schema and loads the design
+    // fixture, so the fragment routes read real rows.
+    await wasm.run_workflow_graph_workload("pglite_proof");
     return wasm;
 }
 
@@ -29,7 +32,10 @@ self.onmessage = async (event) => {
     const message = event.data;
     try {
         if (message.type === "fragment") {
-            const response = await handleFragment(message);
+            const response = await handleFragment({
+                ...message,
+                databaseName: message.databaseName ?? "kogwistar-wasm-workbench",
+            });
             event.ports[0]?.postMessage({ ok: true, response });
             return;
         }
