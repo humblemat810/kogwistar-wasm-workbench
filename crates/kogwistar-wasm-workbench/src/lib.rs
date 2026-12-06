@@ -19,6 +19,8 @@ use wasm_bindgen::prelude::*;
 pub mod transport;
 
 pub mod data_runtime;
+pub mod generation;
+pub mod search_lane;
 
 pub mod render_model;
 
