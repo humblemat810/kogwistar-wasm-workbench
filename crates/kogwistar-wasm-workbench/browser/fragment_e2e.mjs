@@ -157,11 +157,20 @@ async function run() {
       { timeout: 120000 },
     )
     const summary = await page.textContent('#summary')
-    check('the graph fragment was swapped in', summary.includes('fragment-graph-summary'), summary.trim())
+    check(
+      'the graph fragment was swapped in',
+      (await page.innerHTML('#summary')).includes('fragment-graph-summary'),
+      await page.innerHTML('#summary'),
+    )
     check(
       'the graph fragment reports the stored nodes',
       /data-nodes="[1-9]/.test(await page.innerHTML('#summary')),
       await page.innerHTML('#summary'),
+    )
+    check(
+      'the graph fragment carries the stored node identifiers',
+      summary.includes('start') && summary.includes('finish'),
+      summary.trim(),
     )
 
     check('browser: no page errors', errors.length === 0, errors.join(' | '))

@@ -9,9 +9,17 @@ import { PGlite } from "/vendor/pglite/index.js";
 
 let wasm = null;
 let db = null;
+let runtime = null;
 
-async function ensureRuntime(databaseName) {
-    if (wasm) return wasm;
+function ensureRuntime(databaseName) {
+    // The promise is memoized, not the result. Two requests arrive together
+    // when the page loads, and memoizing the result would start a second
+    // PGlite instance over the same storage name.
+    if (!runtime) runtime = startRuntime(databaseName);
+    return runtime;
+}
+
+async function startRuntime(databaseName) {
     wasm = await import("/pkg/kogwistar_wasm_workbench.js");
     await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
     db = new PGlite(`idb://${databaseName}`);
