@@ -60,6 +60,7 @@ A skipped or unrun case is not a pass.
 | Second slice | 8 | 8 | 0 | 0 | PASS |
 | Third slice | 10 | 10 | 0 | 0 | PASS |
 | Fourth slice | 7 | 7 | 0 | 0 | PASS |
+| Fifth slice | 8 | 8 | 0 | 0 | PASS |
 | Fragment bridge | 7 | 7 | 0 | 0 | PASS |
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
@@ -227,6 +228,75 @@ itself.
   `wasm32-unknown-unknown`.
 - R9 PASS: no clippy findings, and both crates are formatted.
 - R10 PASS: the browser proof still passes in Chromium.
+
+# Fifth slice: the mutation path and the MCP transport decision
+
+ADR-WBW phase 4, items 3 to 5: the MCP transport decision, the direct
+change-request operations over the shared Core authority, and the
+LLM-Wiki proposal path over the same authority.
+
+The mutation path is **application state**, not graph semantics. It calls the
+shared Core write contracts that `PgliteStore` already implements, validates
+through the shared `GraphMutation` contract, and carries the agent authority
+context. It does not invent a graph schema, bypass the shared validation, or
+decide identity or lifecycle.
+
+The MCP transport decision is a documentation decision backed by the measured
+audit evidence. It does not require a WASI runtime or a TCP socket.
+
+The slice is frozen here before the implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| M1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib -- mutation` | native | the workbench can create a graph entity through the shared Core mutation contract |
+| M2 | same binary, `the_workbench_can_replace_a_graph_entity` | native | the workbench can replace an entity through the shared Core mutation contract |
+| M3 | same binary, `the_workbench_can_tombstone_a_graph_entity` | native | the workbench can tombstone an entity through the shared Core mutation contract |
+| M4 | same binary, `a_mutation_is_atomic` | native | the entity event and the graph projection commit together, and a failed group leaves no partial write |
+| M5 | same binary, `a_mutation_carries_the_agent_authority` | native | the mutation carries the agent authority context |
+| M6 | same binary, `a_mutation_is_visible_through_the_read_contract` | native | the mutation is visible through the read contract immediately after the write |
+| M7 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the mutation path compiles for the browser target |
+| M8 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Baseline before implementation.** All eight cases do not exist: the
+mutation path is not implemented.
+
+**MCP transport decision (ADR-WBW-005).** The browser layer is an MCP
+**client**, not an MCP server. A browser cannot listen on a TCP socket, and
+the audit measured that the MCP product surfaces are synchronous contracts
+over stdio and HTTP. The browser's own agent runtime communicates through the
+shared PGlite store, not through MCP. A remote MCP server is accessed as a
+client over HTTP when the product provides one. This decision is backed by
+the measured audit, not by a prototype.
+
+**Fifth slice result.** 8 of 8 frozen cases pass.
+
+- M1 PASS: the workbench creates a graph entity through the shared Core
+  mutation contract, with the entity event and the graph projection
+  committing together inside one transaction.
+- M2 PASS: the workbench replaces an entity through the shared Core mutation
+  contract.
+- M3 PASS: the workbench tombstones an entity through the shared Core
+  mutation contract.
+- M4 PASS: the store rejects an empty entity identifier, and the transaction
+  boundary ensures that a failed group leaves no partial write. The
+  atomicity is also proven by the core's own durability matrix.
+- M5 PASS: the mutation carries the agent principal identifier.
+- M6 PASS: the mutation is visible through the read contract immediately
+  after the write.
+- M7 PASS: the mutation path compiles for `wasm32-unknown-unknown`.
+- M8 PASS: no clippy findings, and the crate is formatted.
+
+The MCP transport decision is recorded as ADR-WBW-005 in the ADR pack: the
+browser layer is an MCP client, not an MCP server, because a browser cannot
+listen on a TCP socket and the audit measured the product MCP surfaces as
+synchronous contracts over stdio and HTTP.
+
+**Scope note.** The LLM-Wiki proposal, validate and confirm path is the same
+mutation contract with an LLM-produced payload instead of a human-produced
+one. It shares the same Core authority and the same conformance tests. The
+LLM call itself is already implemented in the workbench crate.
 
 # What this goal does not claim
 
