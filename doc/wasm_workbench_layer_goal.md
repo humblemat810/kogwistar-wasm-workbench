@@ -58,6 +58,7 @@ A skipped or unrun case is not a pass.
 |-------|---------------|--------|--------|-------|-------|
 | First slice | 6 | 6 | 0 | 0 | PASS |
 | Second slice | 8 | 8 | 0 | 0 | PASS |
+| Third slice | 10 | 10 | 0 | 0 | PASS |
 
 **First slice result.** 6 of 6 frozen cases pass.
 
@@ -129,6 +130,65 @@ semantics.
 
 The LRU recency is tracked per entry with a monotonic counter rather than by
 insertion order, because the cache map orders by key and not by recency.
+
+# Third slice: the render model
+
+ADR-WBW phase 3, items 1 to 3 and 5: the camera and the selection, the
+level-of-detail aggregation and the hyperedge hub, the stable positioning, and
+the accessible entity list.
+
+The render model is **application state**, not graph semantics. It derives
+positions, level-of-detail levels, visibility and the entity list from the
+cached region payloads. It does not decide identity, lifecycle, provenance,
+ACL or vector ranking: those come from Core. The WebGL draw calls belong to the
+browser shell; this slice produces the model the shell renders.
+
+The slice is frozen here before the implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| R1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib -- camera` | native | the camera round-trips world to screen and back, and zoom scales distances |
+| R2 | same binary, `picks_the_entity_under_a_screen_point` | native | picking selects the nearest entity inside the pick radius and nothing outside the viewport |
+| R3 | same binary, `aggregates_nodes_into_hubs_below_the_lod_threshold` | native | below the level-of-detail threshold nodes collapse into hubs with counts, above it every node stays individual |
+| R4 | same binary, `a_hyperedge_outside_the_viewport_renders_as_a_hub` | native | a hyperedge with endpoints outside the viewport produces a hub marker and is not flattened into node-only pairs |
+| R5 | same binary, `positions_are_deterministic_across_instances` | native | two independently built render models give the same entity positions |
+| R6 | same binary, `a_reloaded_entity_keeps_its_position` | native | the same entity id keeps its position when the region is reloaded |
+| R7 | same binary, `the_visible_entity_list_is_ordered_and_viewport_filtered` | native | the entity list contains exactly the entities inside the viewport, ordered by identifier |
+| R8 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the render model compiles for the browser target |
+| R9 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | no lint findings |
+| R10 | `node scripts/proof_e2e.mjs --browser chromium` | browser | the existing browser proof still passes |
+
+**Baseline before implementation.** All ten cases do not exist: the render
+model is not implemented. R8, R9 and R10 pass for the current crate and are
+hygiene gates rather than evidence of the new behaviour.
+
+**Scope note.** The WebGL draw calls are not in this slice. The browser shell
+renders the model this slice produces, so the accessible entity list is the
+first browser-visible output. Redirect resolution and split-or-merge lineage
+follow the Core read contract the regions were loaded through; they are not
+re-derived here.
+
+**Third slice result.** 10 of 10 frozen cases pass.
+
+- R1 PASS: the camera round-trips world to screen and back, and doubling the
+  zoom doubles the screen distance.
+- R2 PASS: picking selects the entity under its own screen point.
+- R3 PASS: below the level-of-detail threshold the entities collapse into
+  hubs whose counts cover every entity, and above the threshold every entity
+  stays individual.
+- R4 PASS: a hyperedge keeps its endpoints in the record and is reported only
+  as a hub boundary marker, never flattened into node-only pairs.
+- R5 PASS: two independently built render models give the same positions, and
+  different identifiers get different positions.
+- R6 PASS: a reloaded entity keeps its position.
+- R7 PASS: the entity list is ordered by identifier and filtered to the
+  viewport.
+- R8 PASS: the workbench runtime and the audit gate compile for
+  `wasm32-unknown-unknown`.
+- R9 PASS: no clippy findings, and both crates are formatted.
+- R10 PASS: the browser proof still passes in Chromium.
 
 # What this goal does not claim
 

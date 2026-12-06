@@ -20,11 +20,36 @@ pub mod transport;
 
 pub mod data_runtime;
 
+pub mod render_model;
+
+pub mod fragment;
+
 pub mod telemetry;
 
 use transport::PgliteWasmTransport;
 
 pub use telemetry::{configure_otel, flush_otel, otel_status, record_otel_event};
+
+/// Dispatch an HTMX fragment request and return the response as JSON.
+///
+/// The browser's HTMX transport posts the request here and swaps the returned
+/// fragment into the page, exactly as the server-rendered app does.
+#[wasm_bindgen]
+pub async fn dispatch_fragment(request_json: String) -> Result<String, JsValue> {
+    let request: fragment::FragmentRequest = serde_json::from_str(&request_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid fragment request: {error}")))?;
+    let router = fragment::browser_router();
+    let response = router.dispatch(request).await;
+    serde_json::to_string(&fragment::response_value(&response))
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// The fragment routes the browser stack serves.
+#[wasm_bindgen]
+pub fn fragment_routes() -> String {
+    serde_json::to_string(&fragment::browser_router().routes())
+        .unwrap_or_else(|_| String::from("[]"))
+}
 
 thread_local! {
     static GATEWAY: RefCell<Option<Rc<InMemoryMcpGateway>>> = const { RefCell::new(None) };

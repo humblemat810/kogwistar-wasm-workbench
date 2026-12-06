@@ -1,0 +1,45 @@
+﻿// The backend worker for the browser stack.
+//
+// The page holds no application logic. It renders HTMX, and every request the
+// page makes goes to the Service Worker, which asks this worker for the
+// answer. This worker owns the WASM module and the PGlite database, so the
+// whole application stack lives off the page thread.
+
+import { PGlite } from "/vendor/pglite/index.js";
+
+let wasm = null;
+let db = null;
+
+async function ensureRuntime(databaseName) {
+    if (wasm) return wasm;
+    wasm = await import("/pkg/kogwistar_wasm_workbench.js");
+    await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
+    db = new PGlite(`idb://${databaseName}`);
+    wasm.bind_database(db);
+    return wasm;
+}
+
+async function handleFragment(message) {
+    const wasm = await ensureRuntime(message.databaseName);
+    const raw = await wasm.dispatch_fragment(JSON.stringify(message.request));
+    return JSON.parse(raw);
+}
+
+self.onmessage = async (event) => {
+    const message = event.data;
+    try {
+        if (message.type === "fragment") {
+            const response = await handleFragment(message);
+            event.ports[0]?.postMessage({ ok: true, response });
+            return;
+        }
+        if (message.type === "prepare") {
+            await ensureRuntime(message.databaseName);
+            event.ports[0]?.postMessage({ ok: true });
+            return;
+        }
+        event.ports[0]?.postMessage({ ok: false, error: `unknown message: ${message.type}` });
+    } catch (error) {
+        event.ports[0]?.postMessage({ ok: false, error: String(error && error.stack ? error.stack : error) });
+    }
+};

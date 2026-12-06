@@ -20,6 +20,7 @@ crate-type = ['cdylib', 'rlib']
 
 [dependencies]
 futures-channel = '0.3'
+kogwistar-store = { path = '../../kogwistar/rust/crates/kogwistar-store' }
 kogwistar-store-pglite = { path = '../../kogwistar/rust/crates/kogwistar-store-pglite' }
 kogwistar-llm-wiki-observability = { path = '../../kogwistar-llm-wiki/rust/crates/kogwistar-llm-wiki-observability' }
 serde = { version = '1', features = ['derive'] }
@@ -32,4 +33,5 @@ js-sys = '0.3'
 web-sys = { version = '0.3', features = ['Request', 'RequestInit', 'Response', 'Headers', 'Window', 'Document', 'Event', 'Performance', 'AbortController', 'console'] }
 
 [dev-dependencies]
+tokio = { version = '1', features = ['macros', 'rt'] }
 wasm-bindgen-test = '0.3'
