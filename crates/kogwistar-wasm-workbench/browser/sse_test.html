@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kogwistar worker SSE bridge</title>
+</head>
+<body>
+<div id="stream" hx-ext="sse" sse-connect="/events/run-1" sse-swap="message">waiting...</div>
+<button id="remove-stream" hx-get="/remove" hx-target="#stream" hx-swap="delete">remove</button>
+<script type="module">
+import { installWorkerEventSource } from "/sse_shim.mjs";
+
+const trace = [];
+window.__SSE_TEST_TRACE__ = trace;
+
+function loadScript(source) {
+    return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = source;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error(`script failed: ${source}`));
+        document.head.appendChild(script);
+    });
+}
+
+const worker = new Worker("/sse_worker.js", { type: "module" });
+worker.addEventListener("message", (event) => {
+    if (event.data?.type === "sse-unsubscribe-observed") {
+        trace.push({ type: "unsubscribe-observed" });
+    }
+});
+
+await loadScript("https://unpkg.com/htmx.org@2.0.8");
+installWorkerEventSource(htmx, worker);
+await loadScript("https://unpkg.com/htmx-ext-sse@2.2.2/sse.js");
+
+document.addEventListener("htmx:sseOpen", () => {
+    trace.push({ type: "open" });
+});
+document.addEventListener("htmx:sseMessage", (event) => {
+    trace.push({ type: "message", data: event.detail?.data ?? "" });
+});
+
+htmx.process(document.body);
+window.__SSE_READY__ = true;
+</script>
+</body>
+</html>

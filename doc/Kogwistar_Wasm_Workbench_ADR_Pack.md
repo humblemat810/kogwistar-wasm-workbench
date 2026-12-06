@@ -251,6 +251,61 @@ or the browser acting only as the client.
 - The MCP transport decision is made once, with evidence, instead of being
   implied by a demo.
 
+# ADR-WBW-005 -- The browser layer is an MCP client
+
+**Status:** Accepted
+**Decision scope:** The browser's MCP transport role.
+
+## Context
+
+The Kogwistar product exposes MCP over stdio and HTTP. A browser cannot listen
+on a TCP socket, run the CPython MCP host or expose a Service Worker as a
+general MCP endpoint.
+
+## Decision
+
+The browser layer does not host an MCP server. It is an MCP client for a
+remote Kogwistar or LLM-Wiki endpoint, while its local agent and workbench
+runtime use the shared PGlite store directly. A future hosted MCP endpoint
+must name a browser-reachable transport outside this repository.
+
+## Consequences
+
+- The local browser path does not pretend that MCP is its graph authority.
+- Remote MCP remains a product integration rather than a browser server
+  responsibility.
+
+# ADR-WBW-006 -- HTMX SSE is backed by the application worker
+
+**Status:** Accepted
+**Decision scope:** The browser event-stream transport.
+
+## Context
+
+The official HTMX SSE extension creates its stream through the public
+`htmx.createEventSource` hook. A Service Worker cannot create the dedicated
+Worker that owns WASM and PGlite, and the SSE extension 2.2.2 calls the htmx 2
+`api.swap` contract that htmx 1.9.12 does not expose.
+
+## Decision
+
+The page installs a synthetic EventSource through `htmx.createEventSource`
+before the SSE extension loads. The synthetic source exchanges explicit
+subscription, open, event, error and unsubscribe messages directly with the
+application Worker. The Service Worker is not part of the stream path.
+
+The browser harness uses htmx 2.0.8 with the official SSE extension 2.2.2.
+The adapter carries transport messages only; graph, agent, conversation and
+memory semantics remain in the shared Rust and Core contracts.
+
+## Consequences
+
+- The stream uses the same Worker-owned runtime and database as ordinary HTMX
+  fragment requests.
+- Browser cleanup releases the worker subscription without opening a native
+  HTTP EventSource connection.
+- A consuming application must use the htmx 2 SSE extension contract.
+
 # Phases
 
 ## Phase 1 -- The browser workbench runtime (first slice)

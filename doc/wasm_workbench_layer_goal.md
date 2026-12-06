@@ -352,6 +352,66 @@ region set, and the context fingerprint changes when a region key is added or
 removed. Together they make a stale proposal from a different query or a
 different region set detectable.
 
+# Seventh slice: the worker-backed HTMX SSE transport
+
+The HTMX SSE extension can create its EventSource through the public
+`htmx.createEventSource` hook. The browser layer uses that hook to provide a
+synthetic EventSource backed by the application worker. The Service Worker is
+not involved in the stream: it cannot create the Worker that owns WASM and
+PGlite.
+
+This slice is a transport adapter only. It does not implement graph, agent,
+conversation or memory semantics in JavaScript.
+
+The slice is frozen here before the implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| S1 | `node --test crates/kogwistar-wasm-workbench/browser/sse_shim.test.mjs` | Node | the public htmx hook is replaced and restored |
+| S2 | same binary, `subscribes through the application worker` | Node | the worker receives one stream subscription |
+| S3 | same binary, `opens after the worker acknowledges the stream` | Node | the synthetic source opens after an explicit worker acknowledgement |
+| S4 | same binary, `delivers worker events with SSE-compatible fields` | Node | event data, origin and last-event ID survive the bridge |
+| S5 | same binary, `turns a worker stream failure into a terminal error` | Node | a worker failure closes the stream and reports the error |
+| S6 | same binary, `closes the worker subscription and restores the hook` | Node | close unsubscribes and later events are ignored |
+| B1 | `node crates/kogwistar-wasm-workbench/browser/sse_e2e.mjs --browser chromium` | browser | the HTMX SSE extension swaps a worker event into the page |
+| B2 | same binary, `the browser did not open a native EventSource request` | browser | no native HTTP stream is opened |
+| B3 | same binary, `HTMX observed the synthetic open` | browser | HTMX receives the synthetic open event |
+| B4 | same binary, `HTMX observed the synthetic message` | browser | HTMX receives the synthetic message event |
+| B5 | same binary, `removing the HTMX node unsubscribes the worker stream` | browser | DOM cleanup releases the worker subscription |
+| B6 | same binary, `browser: no page errors` | browser | the real browser page has no uncaught error |
+
+**Baseline before implementation.** All twelve cases fail because the worker
+SSE adapter and its browser harness do not exist.
+
+The S4 setup was corrected during implementation to acknowledge the stream
+before publishing its message. This preserves the native EventSource ordering
+contract and does not change the frozen test count.
+
+The browser harness uses htmx 2.0.8 with the official SSE extension 2.2.2.
+The extension calls the htmx 2 `api.swap` contract, which htmx 1.9.12 does
+not expose.
+
+**Seventh slice result.** 12 of 12 frozen cases pass.
+
+- S1 PASS: the adapter installs and restores the public htmx hook.
+- S2 PASS: the adapter sends one explicit worker subscription.
+- S3 PASS: the source opens only after the worker acknowledgement.
+- S4 PASS: worker events preserve data, origin and last-event ID.
+- S5 PASS: a worker failure closes the source and reports the error.
+- S6 PASS: close releases the subscription and ignores later events.
+- B1 PASS: a real Chromium page swaps a worker event through the unmodified
+  HTMX SSE extension.
+- B2 PASS: the browser opens no native EventSource request.
+- B3 PASS: HTMX receives the synthetic open event.
+- B4 PASS: HTMX receives the synthetic message event.
+- B5 PASS: an HTMX delete lifecycle releases the worker subscription.
+- B6 PASS: the real browser page has no uncaught error.
+
+The same six browser checks also pass in Firefox. This is additional
+compatibility evidence; the frozen denominator remains twelve.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

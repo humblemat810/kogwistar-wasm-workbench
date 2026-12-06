@@ -40,6 +40,7 @@ npm install                       # PGlite and Playwright
 npm run build:wasm                # cargo build + wasm-bindgen
 npm run serve                     # serve the browser proof page
 npm run test:browser              # the browser proof
+npm run test:sse                  # the worker-backed HTMX SSE bridge
 npm run test:parity               # native parity
 npm run test:audit                # the native/browser parity gate
 ```
@@ -48,3 +49,7 @@ npm run test:audit                # the native/browser parity gate
 
 - `doc/Kogwistar_Wasm_Workbench_ADR_Pack.md` — the decisions and the phases.
 - `doc/wasm_workbench_layer_goal.md` — the goal this layer has to satisfy.
+
+The worker-backed SSE bridge uses htmx 2.0.8 and the official SSE extension
+2.2.2. The extension calls htmx 2's `api.swap` contract, which htmx 1.9.12
+does not expose.
