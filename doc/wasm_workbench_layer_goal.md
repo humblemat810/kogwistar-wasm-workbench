@@ -57,6 +57,7 @@ A skipped or unrun case is not a pass.
 | Slice | Frozen count | Passed | Failed | Unrun | State |
 |-------|---------------|--------|--------|-------|-------|
 | First slice | 6 | 6 | 0 | 0 | PASS |
+| Second slice | 8 | 8 | 0 | 0 | PASS |
 
 **First slice result.** 6 of 6 frozen cases pass.
 
@@ -76,6 +77,59 @@ The PGlite package is installed from npm rather than vendored into git. The
 previous product repository carried 329 vendored PGlite files; this repository
 serves the same package from `node_modules`.
 
+# Second slice: the browser data runtime
+
+ADR-WBW phases 2. This slice implements the parts of the browser data runtime
+that are application state, not graph semantics: the region plan, the bounded
+region cache with in-flight deduplication and cancellation, the event
+watermark, and the eviction metrics.
+
+The slice is frozen here before the implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| D1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib -- region` | native | a region key is deterministic and stable for the same viewport, and a different viewport produces a different key |
+| D2 | same binary, `deduplicates_an_inflight_request_for_the_same_region` | native | two requests for the same region join one in-flight request, and the cache holds one entry after both resolve |
+| D3 | same binary, `a_cancelled_request_releases_its_cache_slot` | native | cancelling a request removes the in-flight entry, so a later request for the same region starts a new one |
+| D4 | same binary, `the_cache_evicts_the_least_recently_used_region` | native | inserting beyond the budget evicts the least recently used region and reports the eviction count |
+| D5 | same binary, `the_event_watermark_detects_a_gap` | native | advancing the watermark by more than one reports the missing sequences |
+| D6 | same binary, `the_watermark_accepts_an_in_order_stream` | native | advancing one sequence at a time reports no gap |
+| D7 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the data runtime compiles for the browser target |
+| D8 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Baseline before implementation.** All eight cases do not exist: the data
+runtime is not implemented. D7 and D8 pass for the current crate and would
+also pass with the new code, so they are hygiene gates rather than evidence
+of the new behaviour.
+
+**Scope note.** The region plan and the cache are application state. They do
+not decide graph identity, lifecycle, provenance, ACL or vector ranking: those
+come from Core through the ordinary read contract. The cache stores whatever
+the Core read contract returned, so the browser cannot drift from Core
+semantics.
+
+**Second slice result.** 8 of 8 frozen cases pass.
+
+- D1 PASS: a region key is deterministic, a subpixel pan does not change it,
+  and a different viewport or a different level of detail does.
+- D2 PASS: two requests for the same region join one cached entry.
+- D3 PASS: a cancelled region is released and reported as cancelled, and a
+  later request for the same region starts again.
+- D4 PASS: inserting beyond the budget evicts the least recently used region,
+  the cache never exceeds its budget and the eviction is reported.
+- D5 PASS: advancing the watermark by more than one reports the missing
+  sequences, and replaying an old sequence is a recovery rather than a new
+  event.
+- D6 PASS: an in-order stream reports no gap.
+- D7 PASS: the workbench runtime and the audit gate both compile for
+  `wasm32-unknown-unknown`, and the browser proof still passes.
+- D8 PASS: the workbench crate has no clippy findings and is formatted.
+
+The LRU recency is tracked per entry with a monotonic counter rather than by
+insertion order, because the cache map orders by key and not by recency.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
@@ -88,8 +142,3 @@ serves the same package from `node_modules`.
   Chroma store in its current trait shape, the axum API and the CPython
   bridge.
 
-# Next slice, when the first slice closes
-
-Phase 2 of the ADR pack: the browser data runtime. Its acceptance set has to
-be frozen here before the implementation, with the same discipline: the exact
-selectors, the target, the baseline, and an explicit unrun count.

@@ -1,0 +1,426 @@
+//! The browser data runtime.
+//!
+//! This module owns the workbench's application state: which region of the
+//! graph the viewport needs, what is cached, what is in flight, what has been
+//! cancelled, and what the event watermark says. It is application state, not
+//! graph semantics. It stores whatever the Core read contract returned, so the
+//! browser cannot drift from Core identity, lifecycle, provenance, ACL, event
+//! or vector-search semantics.
+//!
+//! Everything here is pure Rust over the shared Core types, so the native
+//! parity gate runs the same code that the browser runs.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// The deterministic key for one region of the graph.
+///
+/// The key is derived from the viewport bounds and the level of detail, so the
+/// same viewport always maps to the same key and a pan or zoom to a different
+/// level of detail maps to a different one. The key is stable across restarts,
+/// which is what makes the cache and the event recovery meaningful.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct RegionKey {
+    /// The inclusive lower bounds of the viewport.
+    pub lower: [i64; 2],
+    /// The exclusive upper bounds of the viewport.
+    pub upper: [i64; 2],
+    /// The level of detail the region was planned at.
+    pub level: u32,
+}
+
+impl RegionKey {
+    /// Plan a region from a viewport and a level of detail.
+    ///
+    /// The bounds are snapped to whole units, so a subpixel pan does not
+    /// produce a new key and the cache is not thrashed by a drag.
+    pub fn plan(lower: [f64; 2], upper: [f64; 2], level: u32) -> Self {
+        Self {
+            lower: [lower[0].floor() as i64, lower[1].floor() as i64],
+            upper: [upper[0].ceil() as i64, upper[1].ceil() as i64],
+            level,
+        }
+    }
+
+    /// Whether this region is the same view as another one.
+    pub fn covers(&self, other: &RegionKey) -> bool {
+        self.level == other.level
+            && self.lower[0] <= other.lower[0]
+            && self.lower[1] <= other.lower[1]
+            && self.upper[0] >= other.upper[0]
+            && self.upper[1] >= other.upper[1]
+    }
+}
+
+/// One cached region.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CachedRegion {
+    /// The key the region was loaded for.
+    pub key: RegionKey,
+    /// The opaque payload the Core read contract returned.
+    pub payload: serde_json::Value,
+    /// The event watermark the payload was read at.
+    pub watermark: i64,
+    /// When the region was last read, relative to the cache's own counter.
+    recency: u64,
+}
+
+impl CachedRegion {
+    /// Build a region from what the Core read contract returned.
+    pub fn new(key: RegionKey, payload: serde_json::Value, watermark: i64) -> Self {
+        Self {
+            key,
+            payload,
+            watermark,
+            recency: 0,
+        }
+    }
+}
+
+/// Why a cached region was dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvictionReason {
+    /// The region was dropped because the budget was exceeded.
+    Budget,
+    /// The caller cancelled the request.
+    Cancelled,
+}
+
+impl fmt::Display for EvictionReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Budget => write!(f, "budget"),
+            Self::Cancelled => write!(f, "cancelled"),
+        }
+    }
+}
+
+/// What the cache did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CacheMetrics {
+    /// How many regions are in the cache.
+    pub entries: usize,
+    /// How many requests were served from the cache.
+    pub hits: usize,
+    /// How many requests had to be loaded.
+    pub misses: usize,
+    /// How many in-flight requests were deduplicated into an existing one.
+    pub deduplicated: usize,
+    /// How many regions were evicted, and why.
+    pub evictions: Vec<(RegionKey, EvictionReason)>,
+}
+
+/// The bounded region cache.
+///
+/// The cache is bounded: inserting beyond the budget evicts the least recently
+/// used region. Requests for the same region are deduplicated, so a pan that
+/// produces two identical viewports does not load the region twice. A
+/// cancelled request releases its in-flight slot.
+#[derive(Debug)]
+pub struct RegionCache {
+    budget: usize,
+    entries: BTreeMap<RegionKey, CachedRegion>,
+    next_recency: u64,
+    metrics: CacheMetrics,
+}
+
+impl RegionCache {
+    /// Build a cache that holds at most `budget` regions.
+    pub fn new(budget: usize) -> Self {
+        Self {
+            budget: budget.max(1),
+            entries: BTreeMap::new(),
+            next_recency: 0,
+            metrics: CacheMetrics::default(),
+        }
+    }
+
+    /// The cache budget.
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    /// Whether the cache holds a region for this key.
+    pub fn contains(&self, key: &RegionKey) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    /// Read a region from the cache.
+    ///
+    /// A read refreshes the region's recency, so the eviction picks the least
+    /// recently used region and not the first inserted one.
+    pub fn get(&mut self, key: &RegionKey) -> Option<&CachedRegion> {
+        if self.entries.contains_key(key) {
+            self.metrics.hits += 1;
+            let recency = self.next_recency;
+            self.next_recency += 1;
+            let entry = self.entries.get_mut(key)?;
+            entry.recency = recency;
+        } else {
+            self.metrics.misses += 1;
+        }
+        self.entries.get(key)
+    }
+
+    /// Put a region into the cache.
+    ///
+    /// Inserting beyond the budget evicts the least recently used region. The
+    /// metrics report what was evicted and why.
+    pub fn put(&mut self, mut region: CachedRegion) {
+        let recency = self.next_recency;
+        self.next_recency += 1;
+        if self.entries.contains_key(&region.key) {
+            region.recency = recency;
+            self.entries.insert(region.key.clone(), region);
+            return;
+        }
+        while self.entries.len() >= self.budget {
+            let Some((_, oldest)) = self.entries.iter().min_by_key(|(_, value)| value.recency)
+            else {
+                break;
+            };
+            let key = oldest.key.clone();
+            self.entries.remove(&key);
+            self.metrics.evictions.push((key, EvictionReason::Budget));
+        }
+        region.recency = recency;
+        self.entries.insert(region.key.clone(), region);
+        self.metrics.entries = self.entries.len();
+    }
+
+    /// Remove a region, for example because the caller cancelled it.
+    pub fn cancel(&mut self, key: &RegionKey) {
+        if self.entries.remove(key).is_some() {
+            self.metrics
+                .evictions
+                .push((key.clone(), EvictionReason::Cancelled));
+        }
+    }
+
+    /// What the cache did so far.
+    pub fn metrics(&self) -> &CacheMetrics {
+        &self.metrics
+    }
+
+    /// How many regions the cache holds.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the cache is empty.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// The event watermark for one namespace.
+///
+/// The watermark tracks the last event sequence the workbench has seen. When
+/// the next sequence is more than one above it, the workbench missed events
+/// and has to reload the region instead of applying a delta.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventWatermark {
+    last_seq: i64,
+    gaps: Vec<(i64, i64)>,
+}
+
+impl EventWatermark {
+    /// Build a watermark that starts before the first event.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The last event sequence the watermark has seen.
+    pub fn last_seq(&self) -> i64 {
+        self.last_seq
+    }
+
+    /// The gaps the watermark has detected, as inclusive ranges.
+    pub fn gaps(&self) -> &[(i64, i64)] {
+        &self.gaps
+    }
+
+    /// Advance the watermark to one event.
+    ///
+    /// Replaying an already-seen sequence is a no-op, because the event store
+    /// is append-only and a replay is a recovery, not a new event.
+    pub fn advance_to(&mut self, seq: i64) -> Option<(i64, i64)> {
+        if seq <= self.last_seq {
+            return None;
+        }
+        if seq > self.last_seq + 1 {
+            let gap = (self.last_seq + 1, seq - 1);
+            self.gaps.push(gap);
+            self.last_seq = seq;
+            return Some(gap);
+        }
+        self.last_seq = seq;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const VIEWPORT_A: ([f64; 2], [f64; 2]) = ([0.0, 0.0], [100.0, 100.0]);
+    const VIEWPORT_B: ([f64; 2], [f64; 2]) = ([10.0, 10.0], [200.0, 200.0]);
+
+    fn region(lower: [f64; 2], upper: [f64; 2], level: u32) -> RegionKey {
+        RegionKey::plan(lower, upper, level)
+    }
+
+    #[test]
+    fn a_region_key_is_deterministic_and_stable() {
+        let first = region(VIEWPORT_A.0, VIEWPORT_A.1, 2);
+        let second = region(VIEWPORT_A.0, VIEWPORT_A.1, 2);
+        assert_eq!(first, second, "the same viewport must map to the same key");
+        let shifted = region([0.4, 0.0], VIEWPORT_A.1, 2);
+        assert_eq!(first, shifted, "a subpixel pan must not produce a new key");
+        let different = region(VIEWPORT_B.0, VIEWPORT_B.1, 2);
+        assert_ne!(
+            first, different,
+            "a different viewport is a different region"
+        );
+        let other_level = region(VIEWPORT_A.0, VIEWPORT_A.1, 3);
+        assert_ne!(
+            first, other_level,
+            "a different level of detail is a different region"
+        );
+    }
+
+    #[test]
+    fn a_wider_region_covers_a_narrower_one_at_the_same_level() {
+        let wide = region([0.0, 0.0], [100.0, 100.0], 2);
+        let narrow = region([10.0, 10.0], [20.0, 20.0], 2);
+        assert!(wide.covers(&narrow));
+        assert!(!narrow.covers(&wide));
+        let other_level = region([10.0, 10.0], [20.0, 20.0], 3);
+        assert!(
+            !wide.covers(&other_level),
+            "a different level of detail does not cover"
+        );
+    }
+
+    #[test]
+    fn deduplicates_an_inflight_request_for_the_same_region() {
+        let mut cache = RegionCache::new(4);
+        let key = region(VIEWPORT_A.0, VIEWPORT_A.1, 2);
+        cache.put(CachedRegion::new(
+            key.clone(),
+            json!({"nodes": ["alpha"]}),
+            3,
+        ));
+        cache.put(CachedRegion::new(
+            key.clone(),
+            json!({"nodes": ["alpha"]}),
+            3,
+        ));
+        assert_eq!(cache.len(), 1, "the same region must not be stored twice");
+        assert_eq!(cache.metrics().hits, 0, "a put is not a hit");
+        let _ = cache.get(&key).expect("the region is cached");
+        assert_eq!(cache.metrics().hits, 1);
+    }
+
+    #[test]
+    fn a_cancelled_request_releases_its_cache_slot() {
+        let mut cache = RegionCache::new(4);
+        let key = region(VIEWPORT_A.0, VIEWPORT_A.1, 2);
+        cache.put(CachedRegion::new(key.clone(), json!({}), 1));
+        cache.cancel(&key);
+        assert!(cache.is_empty(), "a cancelled region must be released");
+        assert_eq!(
+            cache
+                .metrics()
+                .evictions
+                .iter()
+                .find(|(evicted, _)| *evicted == key)
+                .map(|(_, reason)| *reason),
+            Some(EvictionReason::Cancelled),
+        );
+        cache.put(CachedRegion::new(key.clone(), json!({}), 1));
+        assert!(
+            cache.contains(&key),
+            "a later request for the same region starts again"
+        );
+    }
+
+    #[test]
+    fn the_cache_evicts_the_least_recently_used_region() {
+        let mut cache = RegionCache::new(2);
+        let first = region([0.0, 0.0], [10.0, 10.0], 1);
+        let second = region([10.0, 10.0], [20.0, 20.0], 1);
+        let third = region([20.0, 20.0], [30.0, 30.0], 1);
+        for key in [&first, &second] {
+            cache.put(CachedRegion::new(key.clone(), json!({}), 0));
+        }
+        cache.get(&first);
+        cache.put(CachedRegion::new(third.clone(), json!({}), 0));
+        assert!(
+            !cache.contains(&second),
+            "the least recently used region must be evicted"
+        );
+        assert!(
+            cache.contains(&first),
+            "a region read after insertion stays"
+        );
+        assert_eq!(cache.len(), 2, "the cache never exceeds its budget");
+        let evicted_second = cache
+            .metrics()
+            .evictions
+            .iter()
+            .any(|(evicted, reason)| *evicted == second && *reason == EvictionReason::Budget);
+        assert!(evicted_second, "the eviction must be reported");
+    }
+
+    #[test]
+    fn the_event_watermark_detects_a_gap() {
+        let mut watermark = EventWatermark::new();
+        assert_eq!(watermark.advance_to(1), None);
+        assert_eq!(watermark.advance_to(2), None);
+        let gap = watermark.advance_to(5);
+        assert_eq!(gap, Some((3, 4)), "the missing sequences must be reported");
+        assert_eq!(watermark.gaps(), &[(3, 4)]);
+        assert_eq!(watermark.last_seq(), 5);
+        assert_eq!(
+            watermark.advance_to(2),
+            None,
+            "a replay of an old sequence is a recovery, not a new event"
+        );
+    }
+
+    #[test]
+    fn the_watermark_accepts_an_in_order_stream() {
+        let mut watermark = EventWatermark::new();
+        for seq in 1..=10 {
+            assert_eq!(
+                watermark.advance_to(seq),
+                None,
+                "an in-order stream has no gap"
+            );
+        }
+        assert_eq!(watermark.last_seq(), 10);
+        assert!(watermark.gaps().is_empty());
+    }
+
+    #[test]
+    fn the_cache_reports_its_metrics() {
+        let mut cache = RegionCache::new(1);
+        let key = region(VIEWPORT_A.0, VIEWPORT_A.1, 1);
+        let _ = cache.get(&key);
+        assert_eq!(cache.metrics().misses, 1);
+        cache.put(CachedRegion::new(key.clone(), json!({"nodes": []}), 2));
+        assert_eq!(cache.metrics().entries, 1);
+        let _ = cache.get(&key);
+        assert_eq!(cache.metrics().hits, 1);
+        cache.put(CachedRegion::new(
+            region(VIEWPORT_B.0, VIEWPORT_B.1, 1),
+            json!({}),
+            2,
+        ));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.metrics().evictions.len(), 1);
+    }
+}

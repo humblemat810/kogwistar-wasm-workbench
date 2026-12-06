@@ -18,6 +18,8 @@ use wasm_bindgen::prelude::*;
 
 pub mod transport;
 
+pub mod data_runtime;
+
 pub mod telemetry;
 
 use transport::PgliteWasmTransport;
