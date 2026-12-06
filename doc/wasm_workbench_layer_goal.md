@@ -60,6 +60,23 @@ A skipped or unrun case is not a pass.
 | Second slice | 8 | 8 | 0 | 0 | PASS |
 | Third slice | 10 | 10 | 0 | 0 | PASS |
 | Fourth slice | 7 | 7 | 0 | 0 | PASS |
+| Fragment bridge | 7 | 7 | 0 | 0 | PASS |
+
+**Fragment bridge result.** 7 of 7 frozen cases pass.
+
+- The Rust module renders the fragment and the Service Worker answers the
+  request, so the browser stack serves HTMX the same way the server-rendered
+  app does.
+- HTMX is unmodified. Its requests are ordinary requests; the Service Worker
+  routes them and the page relays them to the application worker.
+- The graph fragment carries real graph state: it reads the bound PGlite
+  database through the shared transport and reports the stored node
+  identifiers.
+- A Service Worker cannot create a Worker, and PGlite runs Postgres inside a
+  Worker, so the application stack cannot live in the Service Worker. The
+  Service Worker is the router, the page is the relay and the application
+  worker owns the WASM module and the database.
+- The proof passes in Chromium and in Firefox.
 
 **First slice result.** 6 of 6 frozen cases pass.
 
