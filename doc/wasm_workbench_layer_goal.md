@@ -432,6 +432,58 @@ The decision fixes these invariants:
 **State:** protocol defined; serializable types, native tests and browser
 execution are still open. This slice is not counted as a runtime pass.
 
+# Ninth slice: browser delegation authority
+
+The browser may derive a child execution authority from an effect-owner
+authority, but it may not mint broader capabilities or choose its own
+principal. The shared Core `DelegationAuthorityV1` and
+`attenuate_capabilities` contracts remain the only authority semantics.
+
+The slice is frozen here before implementation. A later test may be added only
+for a reproduced regression or an approved contract change, and the reason has
+to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| BA-1.1 | `cargo test -p kogwistar-wasm-workbench --lib -- authority::tests::a_parent_authority_round_trips` | native | the shared parent fixture deserializes without a local authority model |
+| BA-1.2 | same binary, `authority::tests::an_equal_child_authority_is_derived` | native | an equal child authority preserves the parent capabilities |
+| BA-1.3 | same binary, `authority::tests::a_narrower_child_authority_is_derived` | native | a narrower child authority is accepted |
+| BA-1.4 | same binary, `authority::tests::a_capability_expansion_is_rejected` | native | a child cannot add a capability |
+| BA-1.5 | same binary, `authority::tests::an_empty_delegating_subject_is_rejected` | native | a browser child cannot choose an empty delegated-by subject |
+| BA-1.6 | `cargo test -p kogwistar-wasm-workbench --lib -- mutation::tests::a_mutation_requires_the_write_capability` | native | a graph mutation requires the shared write capability |
+| BA-1.7 | same binary, `mutation::tests::a_valid_authority_derives_the_principal` | native | the persisted principal comes from the authority, not a caller field |
+| BA-1.8 | same binary, `mutation::tests::an_authority_without_the_write_capability_is_rejected_before_the_store` | native | an unauthorized mutation fails before a store call |
+| BA-1.9 | `node scripts/proof_e2e.mjs --browser chromium` | browser | the WASM export derives the same narrowed authority as native Rust |
+| BA-1.10 | same binary, the authority expansion check | browser | the WASM export rejects a capability expansion |
+| BA-1.11 | `cargo build -p kogwistar-wasm-workbench --target wasm32-unknown-unknown` | browser compile | the authority adapter and mutation path compile for the browser target |
+
+**Baseline before implementation.** All eleven cases fail because the
+production authority adapter and its browser export do not exist. The existing
+mutation matrix accepts a caller-supplied `principal_id`, so it does not prove
+delegated authority.
+
+**Ninth slice result.** 11 of 11 frozen cases pass.
+
+- BA-1.1 through BA-1.5 PASS: the browser adapter parses the shared Core
+  authority and derives only equal-or-narrower child authorities.
+- BA-1.6 through BA-1.8 PASS: the mutation path requires
+  `workflow.run.write`, derives its principal from `delegated_by`, rejects a
+  caller-supplied `principal_id`, and fails before store access without the
+  capability.
+- BA-1.9 and BA-1.10 PASS in a real Chromium browser: the WASM export derives
+  the expected narrowed authority and rejects an expansion.
+- BA-1.11 PASS: the authority adapter and mutation path compile for
+  `wasm32-unknown-unknown`.
+- The same browser checks also pass in Firefox. The additional workbench
+  unit/integration batch passes 55 of 55, and fmt plus Clippy with warnings
+  denied pass.
+- The existing native PGlite mutation matrix remains green: M1 through M6 all
+  pass, including atomic write, delegated principal and immediate readback.
+
+The browser does not mint its own authority. The effect owner supplies the
+parent authority, the browser may only attenuate it, and the graph mutation
+uses the derived `delegated_by` as its principal.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

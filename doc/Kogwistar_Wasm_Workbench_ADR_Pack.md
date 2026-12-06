@@ -343,6 +343,38 @@ The wire details and failure cases are defined in
 - The protocol still requires native and browser execution tests before it is
   a runtime capability claim.
 
+# ADR-WBW-008 -- The browser derives authority, it does not mint it
+
+**Status:** Accepted
+**Decision scope:** Browser delegation and graph-write authority.
+
+## Context
+
+The workbench mutation path previously accepted a caller-supplied principal
+identifier. That identifies the author of a write but does not prove that the
+browser may perform the write. The Core already owns the versioned
+`DelegationAuthorityV1` and non-expansion attenuation contract.
+
+## Decision
+
+The effect owner supplies a parent authority. The browser derives an
+equal-or-narrower child through the shared Core contract and never chooses a
+broader capability set. The graph mutation path requires the shared
+`workflow.run.write` capability before it opens a store, derives the persisted
+principal from the child's `delegated_by`, and rejects a caller-supplied
+`principal_id`.
+
+The browser export is a platform adapter over the same Core contract. It does
+not contain a JavaScript authority model.
+
+## Consequences
+
+- A caller cannot spoof the mutation principal by changing a JSON field.
+- An unauthorized browser mutation fails before any store call.
+- The parent authority remains the effect owner's responsibility; the browser
+  only attenuates it.
+- Browser and native paths consume the same delegation semantics.
+
 # Phases
 
 ## Phase 1 -- The browser workbench runtime (first slice)

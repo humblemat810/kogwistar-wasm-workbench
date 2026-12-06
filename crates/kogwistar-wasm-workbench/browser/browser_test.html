@@ -50,6 +50,27 @@ loadBtn.addEventListener("click", async () => {
     const wasm = await import("./pkg/kogwistar_wasm_workbench.js");
     if (wasm.default) await wasm.default("./pkg/kogwistar_wasm_workbench_bg.wasm");
     wasmModule = wasm;
+    const parentAuthority = JSON.stringify({
+      schema_version: 1,
+      delegated_by: "agent:parent",
+      effective_capabilities: ["graph.read", "workflow.run.write"],
+    });
+    const narrowed = JSON.parse(await wasm.derive_browser_authority_json(
+      parentAuthority,
+      "browser:child",
+      JSON.stringify(["graph.read"]),
+    ));
+    let expansionRejected = false;
+    try {
+      await wasm.derive_browser_authority_json(
+        parentAuthority,
+        "browser:child",
+        JSON.stringify(["service.manage"]),
+      );
+    } catch (_error) {
+      expansionRejected = true;
+    }
+    window.__AUTHORITY_RESULTS__ = { narrowed, expansionRejected };
     log("WASM module loaded (kogwistar-wasm-workbench).", "pass");
     loadBtn.disabled = true;
     initDb();

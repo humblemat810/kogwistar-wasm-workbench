@@ -107,7 +107,11 @@ fn mutation_request(op: &str, entity_id: &str) -> Value {
         "document": {"label": entity_id},
         "metadata": {"lifecycle_status": "active", "provenance": {"source_uri": "urn:workbench"}},
         "embedding": [1.0, 0.0, 0.0],
-        "principal_id": "workbench-principal",
+        "authority": {
+            "schema_version": 1,
+            "delegated_by": "workbench-principal",
+            "effective_capabilities": ["workflow.run.write"],
+        },
     })
 }
 
@@ -145,7 +149,11 @@ async fn the_workbench_mutation_matrix() {
         "document": {"label": "Replaced"},
         "metadata": {"lifecycle_status": "active"},
         "embedding": [0.0, 1.0, 0.0],
-        "principal_id": "workbench-principal",
+        "authority": {
+            "schema_version": 1,
+            "delegated_by": "workbench-principal",
+            "effective_capabilities": ["workflow.run.write"],
+        },
     });
     let replace = apply_mutation(
         "workbench_mutations",
@@ -169,7 +177,11 @@ async fn the_workbench_mutation_matrix() {
         "document": {"label": "Tombstoned"},
         "metadata": {"lifecycle_status": "tombstoned"},
         "embedding": [0.0, 0.0, 0.0],
-        "principal_id": "workbench-principal",
+        "authority": {
+            "schema_version": 1,
+            "delegated_by": "workbench-principal",
+            "effective_capabilities": ["workflow.run.write"],
+        },
     });
     let tombstone = apply_mutation(
         "workbench_mutations",
@@ -194,7 +206,11 @@ async fn the_workbench_mutation_matrix() {
         "entity_kind": "node",
         "entity_id": "",
         "document": {},
-        "principal_id": "workbench-principal",
+        "authority": {
+            "schema_version": 1,
+            "delegated_by": "workbench-principal",
+            "effective_capabilities": ["workflow.run.write"],
+        },
     }))
     .expect("the payload parses");
     let atomic = apply_mutation("workbench_mutations", transport.clone(), &empty_id).await;

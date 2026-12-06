@@ -8,6 +8,8 @@
 //! identity or lifecycle. It is application state: the browser calling the
 //! same write path the native server calls, over the same transport.
 
+use crate::authority::{authority_allows, GRAPH_WRITE_CAPABILITY};
+use kogwistar_contracts::DelegationAuthorityV1;
 use kogwistar_store::{
     EventWriteStore, GraphProjectionWriteStore, GraphRecord, GraphScope, NewEntityEvent,
 };
@@ -45,8 +47,8 @@ pub struct MutationRequest {
     pub metadata: serde_json::Map<String, Value>,
     /// The embedding vector, when the entity carries one.
     pub embedding: Option<Vec<f32>>,
-    /// The agent principal that authored the mutation.
-    pub principal_id: String,
+    /// The delegated authority that authorizes the mutation.
+    pub authority: DelegationAuthorityV1,
 }
 
 /// Parse a mutation request from a JSON payload.
@@ -82,11 +84,17 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
                 .map(|value| value as f32)
                 .collect()
         });
-    let principal_id = payload
-        .get("principal_id")
-        .and_then(Value::as_str)
-        .unwrap_or("workbench")
-        .to_owned();
+    if payload.get("principal_id").is_some() {
+        return Err("principal_id is derived from the delegated authority".to_owned());
+    }
+    let authority: DelegationAuthorityV1 = payload
+        .get("authority")
+        .cloned()
+        .ok_or_else(|| "the mutation payload must carry an authority".to_owned())
+        .and_then(|value| {
+            serde_json::from_value(value)
+                .map_err(|error| format!("the mutation authority is invalid: {error}"))
+        })?;
     Ok(MutationRequest {
         op,
         entity_kind,
@@ -94,7 +102,7 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
         document,
         metadata,
         embedding,
-        principal_id,
+        authority,
     })
 }
 
@@ -107,7 +115,7 @@ fn build_record(request: &MutationRequest) -> GraphRecord {
         .or_insert_with(|| Value::String(scope.namespace.clone()));
     metadata.insert(
         "principal_id".to_owned(),
-        Value::String(request.principal_id.clone()),
+        Value::String(request.authority.delegated_by.clone()),
     );
     GraphRecord {
         id: request.entity_id.clone(),
@@ -137,6 +145,7 @@ pub async fn apply_mutation<T: PgliteTransport>(
     transport: T,
     request: &MutationRequest,
 ) -> Result<Value, String> {
+    authorize_mutation(request)?;
     let store =
         PgliteStore::new(schema, transport).map_err(|error| format!("store open: {error}"))?;
     store
@@ -171,10 +180,20 @@ pub async fn apply_mutation<T: PgliteTransport>(
         "entity_id": request.entity_id,
         "entity_kind": request.entity_kind,
         "event_seq": final_seq,
-        "principal_id": request.principal_id,
+        "principal_id": request.authority.delegated_by,
         "namespace": namespace,
         "status": "applied",
     }))
+}
+
+/// Authorize a mutation before it can reach a store.
+pub fn authorize_mutation(request: &MutationRequest) -> Result<(), String> {
+    if !authority_allows(&request.authority, GRAPH_WRITE_CAPABILITY) {
+        return Err(format!(
+            "the delegated authority does not carry the required {GRAPH_WRITE_CAPABILITY} capability"
+        ));
+    }
+    Ok(())
 }
 
 /// Read the next namespace-local event sequence.
@@ -207,12 +226,16 @@ mod tests {
             "document": {"label": "Test"},
             "metadata": {"lifecycle_status": "active"},
             "embedding": [1.0, 0.0, 0.0],
-            "principal_id": "test-principal",
+            "authority": {
+                "schema_version": 1,
+                "delegated_by": "test-principal",
+                "effective_capabilities": ["workflow.run.write"],
+            },
         });
         let request = parse_mutation_request(&payload).expect("parse");
         assert_eq!(request.op, "UPSERT");
         assert_eq!(request.entity_id, "test-node");
-        assert_eq!(request.principal_id, "test-principal");
+        assert_eq!(request.authority.delegated_by, "test-principal");
         assert_eq!(request.embedding, Some(vec![1.0, 0.0, 0.0]));
     }
 

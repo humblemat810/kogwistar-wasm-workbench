@@ -140,6 +140,19 @@ async function run() {
       if (cssClass !== 'pass') break
     }
 
+    const authorityResults = await page.evaluate(() => window.__AUTHORITY_RESULTS__)
+    check(
+      'the browser derives the shared narrowed delegation authority',
+      authorityResults?.narrowed?.delegated_by === 'browser:child'
+        && JSON.stringify(authorityResults?.narrowed?.effective_capabilities) === JSON.stringify(['graph.read']),
+      JSON.stringify(authorityResults),
+    )
+    check(
+      'the browser rejects a delegation capability expansion',
+      authorityResults?.expansionRejected === true,
+      JSON.stringify(authorityResults),
+    )
+
     check('browser: no page errors', errors.length === 0, errors.join(' | '))
     check('browser: chromium or firefox', browserName !== '', browserName)
 

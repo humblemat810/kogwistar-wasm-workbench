@@ -18,6 +18,7 @@ use wasm_bindgen::prelude::*;
 
 pub mod transport;
 
+pub mod authority;
 pub mod data_runtime;
 pub mod generation;
 pub mod search_lane;
@@ -35,6 +36,25 @@ pub mod telemetry;
 use transport::PgliteWasmTransport;
 
 pub use telemetry::{configure_otel, flush_otel, otel_status, record_otel_event};
+
+/// Derive a browser child authority from an effect-owner parent authority.
+#[wasm_bindgen]
+pub fn derive_browser_authority_json(
+    parent_json: String,
+    delegated_by: String,
+    requested_json: String,
+) -> Result<String, JsValue> {
+    let parent = authority::parse_parent_authority(&parent_json)
+        .map_err(|error| JsValue::from_str(&error))?;
+    let requested_values: Vec<String> = serde_json::from_str(&requested_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid requested capabilities: {error}")))?;
+    let requested = requested_values
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let child = authority::derive_browser_authority(&parent, &delegated_by, Some(&requested))
+        .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&child).map_err(|error| JsValue::from_str(&error.to_string()))
+}
 
 /// Dispatch an HTMX fragment request and return the response as JSON.
 ///

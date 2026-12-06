@@ -54,3 +54,8 @@ npm run test:audit                # the native/browser parity gate
 The worker-backed SSE bridge uses htmx 2.0.8 and the official SSE extension
 2.2.2. The extension calls htmx 2's `api.swap` contract, which htmx 1.9.12
 does not expose.
+
+The browser delegation adapter also uses the Core
+`DelegationAuthorityV1` contract directly. The browser may attenuate an
+effect-owner parent authority, but it cannot mint broader authority or supply
+its own graph-write principal.

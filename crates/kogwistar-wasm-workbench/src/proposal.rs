@@ -10,6 +10,7 @@
 //! state. A stale proposal from a different region set or a different query is
 //! detectable and rejected.
 
+use crate::authority::authority_allows;
 use crate::generation::{ContextFingerprint, GenerationId};
 use crate::mutation::{apply_mutation, parse_mutation_request, MutationRequest};
 use kogwistar_store::GraphScope;
@@ -82,6 +83,11 @@ impl Proposal {
                     "capability expansion: the proposal requests {capability:?} but the caller does not hold it"
                 ));
             }
+            if !authority_allows(&self.mutation.authority, capability) {
+                return Err(format!(
+                    "capability expansion: the delegated authority does not carry {capability:?}"
+                ));
+            }
         }
 
         // The entity identifier must not be empty.
@@ -146,7 +152,11 @@ mod tests {
             "document": {"label": "Proposed"},
             "metadata": {"lifecycle_status": "active", "provenance": {"source_uri": "urn:llm"}},
             "embedding": [1.0, 0.0, 0.0],
-            "principal_id": "llm-principal",
+            "authority": {
+                "schema_version": 1,
+                "delegated_by": "llm-principal",
+                "effective_capabilities": ["graph.read", "workflow.run.write"],
+            },
         })
     }
 
@@ -183,8 +193,8 @@ mod tests {
         )
         .expect("create proposal");
         let result = proposal.validate(
-            &["graph.read".to_owned(), "graph.write".to_owned()],
-            &["graph.write".to_owned()],
+            &["graph.read".to_owned(), "workflow.run.write".to_owned()],
+            &["workflow.run.write".to_owned()],
         );
         assert!(result.is_ok(), "the proposal must validate: {result:?}");
     }
@@ -213,6 +223,11 @@ mod tests {
             "entity_kind": "node",
             "entity_id": "",
             "document": {},
+            "authority": {
+                "schema_version": 1,
+                "delegated_by": "llm-principal",
+                "effective_capabilities": ["workflow.run.write"],
+            },
         });
         let proposal = Proposal::create(
             &payload,
@@ -236,6 +251,11 @@ mod tests {
             "entity_kind": "node",
             "entity_id": "test",
             "document": {},
+            "authority": {
+                "schema_version": 1,
+                "delegated_by": "llm-principal",
+                "effective_capabilities": ["workflow.run.write"],
+            },
         });
         let proposal = Proposal::create(
             &payload,
