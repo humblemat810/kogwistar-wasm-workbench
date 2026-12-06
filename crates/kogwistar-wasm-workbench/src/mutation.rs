@@ -13,6 +13,7 @@ use kogwistar_store::{
 };
 use kogwistar_store_pglite::store::PgliteStore;
 use kogwistar_store_pglite::transport::PgliteTransport;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The namespace the workbench mutations write into.
@@ -31,7 +32,7 @@ pub fn workbench_scope() -> GraphScope {
 }
 
 /// One mutation request from the workbench.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MutationRequest {
     /// The entity operation: `"UPSERT"`, `"REPLACE"` or `"TOMBSTONE"`.
     pub op: String,

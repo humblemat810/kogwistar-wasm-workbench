@@ -14,6 +14,7 @@ use crate::generation::{ContextFingerprint, GenerationId};
 use crate::mutation::{apply_mutation, parse_mutation_request, MutationRequest};
 use kogwistar_store::GraphScope;
 use kogwistar_store_pglite::transport::PgliteTransport;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The workbench namespace for proposal mutations.
@@ -24,7 +25,7 @@ pub const PROPOSAL_NAMESPACE: &str = "workbench-proposals";
 /// The payload is the same shape as a direct mutation request. The generation
 /// identifier and the context fingerprint are metadata that make stale
 /// proposals detectable.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Proposal {
     /// The mutation payload.
     pub mutation: MutationRequest,
