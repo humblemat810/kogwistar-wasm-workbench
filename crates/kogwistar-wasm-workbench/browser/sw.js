@@ -1,46 +1,24 @@
 ﻿// The Service Worker that turns the browser into the application's server.
 //
 // HTMX issues ordinary requests. This worker intercepts the application
-// routes, forwards them to the backend worker, and answers with the HTML
-// fragment the WASM module rendered. HTMX itself is never modified, so its
-// request semantics, out-of-band swaps and extensions keep working unchanged.
+// routes and asks the application's own worker for the answer.
+//
+// A Service Worker cannot create a Worker, and PGlite runs Postgres inside a
+// Worker, so the application stack cannot live here. This worker is only the
+// router: it forwards the request to the page, the page forwards it to the
+// application worker, and the answer comes back the same way.
 
-const APPLICATION_ROUTES = ["/api/"];
-
-let backend = null;
-let starting = null;
+const APPLICATION_PREFIX = "/api/";
 
 function isApplicationRequest(url) {
-    return APPLICATION_ROUTES.some((prefix) => url.pathname.startsWith(prefix));
+    return url.pathname.startsWith(APPLICATION_PREFIX);
 }
 
-async function backendWorker() {
-    if (backend) return backend;
-    if (!starting) {
-        starting = new Promise((resolve, reject) => {
-            const worker = new Worker(new URL("./worker.js", self.location), { type: "module" });
-            // The worker announces itself. Waiting for a reply instead would
-            // deadlock: the first reply only comes after a request, and a
-            // request only goes out after the worker exists.
-            const onReady = (event) => {
-                if (event.data && event.data.type === "ready") {
-                    worker.removeEventListener("message", onReady);
-                    resolve(worker);
-                }
-            };
-            worker.addEventListener("message", onReady);
-            worker.addEventListener("error", (event) => reject(new Error(event.message || "the backend worker failed to start")));
-        });
-    }
-    backend = await starting;
-    return backend;
-}
-
-function ask(worker, message) {
+function askClient(client, message) {
     return new Promise((resolve) => {
         const channel = new MessageChannel();
         channel.port1.onmessage = (event) => resolve(event.data);
-        worker.postMessage(message, [channel.port2]);
+        client.postMessage(message, [channel.port2]);
     });
 }
 
@@ -58,42 +36,59 @@ self.addEventListener("fetch", (event) => {
 
     event.respondWith(
         (async () => {
-            const worker = await backendWorker();
-            const body = event.request.method === "GET" ? "" : await event.request.clone().text();
-            let params = {};
-            if (body) {
-                try {
-                    params = JSON.parse(body);
-                } catch {
-                    params = Object.fromEntries(new URLSearchParams(body));
+            try {
+                const client = await self.clients.get(event.clientId);
+                if (!client) {
+                    return new Response(
+                        '<div class="fragment-error">the request has no client</div>',
+                        { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } },
+                    );
                 }
-            }
-            for (const [key, value] of url.searchParams) {
-                params[key] = value;
-            }
-            const answer = await ask(worker, {
-                type: "fragment",
-                databaseName: new URL(self.location).searchParams.get("db") ?? "kogwistar-wasm-workbench",
-                request: {
-                    route: url.pathname,
-                    method: event.request.method,
-                    params,
-                },
-            });
-            if (!answer || answer.ok !== true) {
+                const body =
+                    event.request.method === "GET" ? "" : await event.request.clone().text();
+                let params = {};
+                if (body) {
+                    try {
+                        params = JSON.parse(body);
+                    } catch {
+                        params = Object.fromEntries(new URLSearchParams(body));
+                    }
+                }
+                for (const [key, value] of url.searchParams) {
+                    params[key] = value;
+                }
+                const answer = await askClient(client, {
+                    type: "fragment",
+                    request: {
+                        // The mount point is the router's, not the
+                        // application's, so it is removed here.
+                        route: url.pathname.slice(APPLICATION_PREFIX.length - 1),
+                        method: event.request.method,
+                        params,
+                    },
+                });
+                if (!answer || answer.ok !== true) {
+                    return new Response(
+                        `<div class="fragment-error">${answer ? answer.error : "the application worker did not answer"}</div>`,
+                        { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } },
+                    );
+                }
+                const response = answer.response;
+                return new Response(response.html, {
+                    status: response.status,
+                    headers: {
+                        "Content-Type": "text/html; charset=utf-8",
+                        "HX-Trigger": JSON.stringify({ "fragment:served": { route: url.pathname } }),
+                    },
+                });
+            } catch (error) {
+                // A rejected respondWith surfaces as a network failure with no
+                // detail, so the failure is answered with its own message.
                 return new Response(
-                    `<div class="fragment-error">${answer ? answer.error : "the backend worker did not answer"}</div>`,
+                    `<div class="fragment-error">${String(error && error.stack ? error.stack : error)}</div>`,
                     { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } },
                 );
             }
-            const response = answer.response;
-            return new Response(response.html, {
-                status: response.status,
-                headers: {
-                    "Content-Type": "text/html; charset=utf-8",
-                    "HX-Trigger": JSON.stringify({ "fragment:served": { route: url.pathname } }),
-                },
-            });
         })(),
     );
 });

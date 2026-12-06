@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>kogwistar wasm fragment bridge</title>
-<script src="https://unpkg.com/htmx.org@1.9.12"></script>
 <style>
 body { font-family: system-ui, sans-serif; margin: 2rem; }
 .fragment-health, .fragment-graph-summary { padding: .5rem; border: 1px solid #ccc; }
@@ -18,16 +17,55 @@ answered by the Rust WASM module, which returns an HTML fragment.
 <div id="health" hx-get="/api/fragment/health" hx-trigger="load" hx-swap="innerHTML">loading...</div>
 <div id="summary" hx-get="/api/fragment/graph/summary" hx-trigger="load" hx-swap="innerHTML">loading...</div>
 <script type="module">
+// HTMX is loaded only after the Service Worker controls the page. Otherwise
+// HTMX processes the document on load, its request goes to the network
+// before the worker is in front of it, and the first fragment is lost.
 const params = new URLSearchParams(location.search);
 const databaseName = params.get("db") ?? "kogwistar-wasm-workbench";
 
-async function register() {
-    if (!("serviceWorker" in navigator)) throw new Error("no service worker support");
-    await navigator.serviceWorker.register(`/sw.js?db=${encodeURIComponent(databaseName)}`, { scope: "/" });
-    await navigator.serviceWorker.ready;
+function loadHtmx() {
+    return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://unpkg.com/htmx.org@1.9.12";
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("htmx did not load"));
+        document.head.appendChild(script);
+    });
 }
 
-window.__BRIDGE_READY__ = register().then(() => true);
+// The application worker owns the WASM module and the PGlite database.
+// A Service Worker cannot create a Worker, and PGlite runs Postgres inside
+// one, so the page relays the Service Worker's request to this worker.
+const application = new Worker("/worker.js", { type: "module" });
+
+navigator.serviceWorker.addEventListener("message", (event) => {
+    const message = event.data;
+    if (!message || message.type !== "fragment") return;
+    application.postMessage(message, [event.ports[0]]);
+});
+
+async function boot() {
+    if (!("serviceWorker" in navigator)) throw new Error("no service worker support");
+    await navigator.serviceWorker.register(
+        `/sw.js?db=${encodeURIComponent(databaseName)}`,
+        { scope: "/" },
+    );
+    await navigator.serviceWorker.ready;
+    // The Service Worker has to be in front of the page before HTMX issues
+    // its first request. `ready` resolves when the worker is active, which
+    // is not the same as this page being controlled, so the claim is awaited
+    // explicitly.
+    if (!navigator.serviceWorker.controller) {
+        await new Promise((resolve) => {
+            navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
+        });
+    }
+    await loadHtmx();
+    htmx.process(document.body);
+    return true;
+}
+
+window.__BRIDGE_READY__ = boot();
 </script>
 </body>
 </html>

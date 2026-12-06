@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
-const webDir = join(repoRoot, 'crates', 'kogwistar-wasm-workbench', 'web')
+const webDir = join(repoRoot, 'crates', 'kogwistar-wasm-workbench', 'browser')
 const pgliteDist = join(repoRoot, 'node_modules', '@electric-sql', 'pglite', 'dist')
 const siblingFrontend = resolve(repoRoot, '..', 'kogwistar-llm-wiki', 'frontend')
 

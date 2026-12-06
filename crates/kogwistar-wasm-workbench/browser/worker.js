@@ -9,13 +9,24 @@ import { PGlite } from "/vendor/pglite/index.js";
 
 let wasm = null;
 let db = null;
+let runtime = null;
 
-async function ensureRuntime(databaseName) {
-    if (wasm) return wasm;
+function ensureRuntime(databaseName) {
+    // The promise is memoized, not the result. Two requests arrive together
+    // when the page loads, and memoizing the result would start a second
+    // PGlite instance over the same storage name.
+    if (!runtime) runtime = startRuntime(databaseName);
+    return runtime;
+}
+
+async function startRuntime(databaseName) {
     wasm = await import("/pkg/kogwistar_wasm_workbench.js");
     await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
     db = new PGlite(`idb://${databaseName}`);
     wasm.bind_database(db);
+    // The shared workload creates the graph schema and loads the design
+    // fixture, so the fragment routes read real rows.
+    await wasm.run_workflow_graph_workload("pglite_proof");
     return wasm;
 }
 
@@ -29,7 +40,10 @@ self.onmessage = async (event) => {
     const message = event.data;
     try {
         if (message.type === "fragment") {
-            const response = await handleFragment(message);
+            const response = await handleFragment({
+                ...message,
+                databaseName: message.databaseName ?? "kogwistar-wasm-workbench",
+            });
             event.ports[0]?.postMessage({ ok: true, response });
             return;
         }

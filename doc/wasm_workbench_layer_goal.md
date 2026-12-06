@@ -59,6 +59,24 @@ A skipped or unrun case is not a pass.
 | First slice | 6 | 6 | 0 | 0 | PASS |
 | Second slice | 8 | 8 | 0 | 0 | PASS |
 | Third slice | 10 | 10 | 0 | 0 | PASS |
+| Fourth slice | 7 | 7 | 0 | 0 | PASS |
+| Fragment bridge | 7 | 7 | 0 | 0 | PASS |
+
+**Fragment bridge result.** 7 of 7 frozen cases pass.
+
+- The Rust module renders the fragment and the Service Worker answers the
+  request, so the browser stack serves HTMX the same way the server-rendered
+  app does.
+- HTMX is unmodified. Its requests are ordinary requests; the Service Worker
+  routes them and the page relays them to the application worker.
+- The graph fragment carries real graph state: it reads the bound PGlite
+  database through the shared transport and reports the stored node
+  identifiers.
+- A Service Worker cannot create a Worker, and PGlite runs Postgres inside a
+  Worker, so the application stack cannot live in the Service Worker. The
+  Service Worker is the router, the page is the relay and the application
+  worker owns the WASM module and the database.
+- The proof passes in Chromium and in Firefox.
 
 **First slice result.** 6 of 6 frozen cases pass.
 
@@ -169,6 +187,26 @@ renders the model this slice produces, so the accessible entity list is the
 first browser-visible output. Redirect resolution and split-or-merge lineage
 follow the Core read contract the regions were loaded through; they are not
 re-derived here.
+
+**Fourth slice result.** 7 of 7 frozen cases pass.
+
+- E1 PASS: the entity-list fragment renders every entity ordered by
+  identifier with `role="list"` markup.
+- E2 PASS: the inspector fragment renders the full Core record for one
+  entity, including the provenance and lifecycle metadata.
+- E3 PASS: the inspector rejects an unknown identifier with a clear error
+  rather than an empty fragment.
+- E4 PASS: both routes are served through the fragment route registry and
+  the existing wasm-bindgen dispatch.
+- E5 PASS: the workbench runtime and the audit gate compile for
+  `wasm32-unknown-unknown`.
+- E6 PASS: no clippy findings, and both crates are formatted.
+- E7 PASS: the existing browser proof still passes in Chromium.
+
+The Service Worker moves from a backend-forwarding model to a page-relay
+model: a Service Worker cannot create a Worker, and PGlite runs Postgres
+inside a Worker, so the application stack cannot live in the Service Worker
+itself.
 
 **Third slice result.** 10 of 10 frozen cases pass.
 

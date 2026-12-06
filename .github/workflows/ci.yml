@@ -92,6 +92,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:browser
 
+      - name: Verify the HTMX fragment bridge
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:fragment
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright
