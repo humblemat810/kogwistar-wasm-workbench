@@ -1,0 +1,95 @@
+﻿name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The browser layer consumes the core and the application as sibling
+  # checkouts. The pins are the revisions the browser gate was measured
+  # against. Move them forward when the core and the application merge the
+  # browser-readiness work.
+  KOGWISTAR_REVISION: a8adb75b371dfd986694f62a8f1b24b40f0e4203
+  KOGWISTAR_LLM_WIKI_REVISION: bdb4ca2f796b285b3fdef6292dae98048559171e
+
+jobs:
+  browser-readiness:
+    name: Browser readiness gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout the browser workbench
+        uses: actions/checkout@v7
+
+      - name: Checkout the kogwistar core
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar
+          ref: ${{ env.KOGWISTAR_REVISION }}
+          path: kogwistar
+          persist-credentials: false
+
+      - name: Checkout the kogwistar application
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar-llm-wiki
+          ref: ${{ env.KOGWISTAR_LLM_WIKI_REVISION }}
+          path: kogwistar-llm-wiki
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.13
+
+      - name: Install the browser dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Playwright
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Set up the pinned Rust toolchain with the wasm target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.1
+          components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
+
+      - name: Check the formatting
+        run: |
+          cargo fmt --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all -- --check
+          cargo fmt --manifest-path crates/kogwistar-wasm-audit/Cargo.toml --all -- --check
+
+      - name: Build the browser modules
+        run: node scripts/build-wasm.mjs
+
+      - name: Deny the clippy warnings
+        run: |
+          cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings
+          cargo clippy --manifest-path crates/kogwistar-wasm-audit/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Run the native parity gate
+        run: npm run test:parity
+
+      - name: Verify the browser proof
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:browser
+
+      - name: Verify the native and browser parity
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:audit

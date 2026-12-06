@@ -1,0 +1,379 @@
+﻿KOGWISTAR WASM WORKBENCH
+# Architecture Decision Record Pack
+Browser-hosted workbench runtime · WebAssembly · PGlite · native/browser parity
+
+Proposed baseline · 6 December 2026
+
+# How to use this pack
+
+This pack is the separately linked requirement for the browser layer. It is
+handed to an implementation worker. It distinguishes facts that were measured
+from proposed architecture. It is not permission to invent Core semantics: the
+worker must read the actual Core contracts before implementing a mutation path.
+
+The measured facts come from the compatibility audit in
+`kogwistar-llm-wiki`, `doc/wasm_runtime_compatibility_audit.md`, and from the
+core browser-readiness checklist in `kogwistar`,
+`docs/wasm_browser_readiness_checklist.md`.
+
+# Decision summary
+
+One browser workbench runtime, written in Rust, compiled to WebAssembly, that
+reuses the Kogwistar Core graph and store contracts unchanged.
+
+Keep every domain semantic in Kogwistar Core: graph identity, lifecycle,
+provenance, ACL, events, transactions and vector search.
+
+Carry the shared contracts into the browser through a single platform
+boundary: the PGlite transport. The `!Send` JavaScript promise work stays
+behind a local task, so the shared `Send + Sync` contracts are unchanged.
+
+Prove every browser claim against the same native run. The parity gate runs
+the same Rust functions with the same golden fixtures on both sides.
+
+Do not claim a browser capability from a compile result. A capability is
+proven only when a real browser executed it.
+
+# Measured compatibility
+
+| Area | Measured state | ADR consequence |
+|------|----------------|------------------|
+| Core domain crates | `contracts`, `runtime`, `store`, `store-memory`, `store-sql`, `store-pglite`, `engine`, `agent` compile for `wasm32-unknown-unknown` and `wasm32-wasip1` | The domain layer is shared, not rewritten |
+| Parity evidence | 45 of 45 shared scenario checks pass in Chromium and Firefox and agree with the native run check by check | The shared layer is semantically equivalent, not merely compatible |
+| `PgliteStore` write path | The store creates a pgvector-free schema but its trait upsert inlined a pgvector cast | Fixed in the core: the trait upsert now uses the shared statement builder |
+| Agent harness | `WorkflowRuntimeLike` had no production implementation | The core now ships `kogwistar-agent-pglite`, a production runtime over the shared transport |
+| `Send` and `Sync` | Every store trait is `Send + Sync` with `impl Future + Send` | The browser keeps those bounds; the boundary is the transport, not the trait |
+| `tokio` | The multi-thread runtime does not compile for wasm; `current_thread` does | The browser runtime is single-threaded by construction |
+| `std::thread` | Compiles, panics at runtime | No OS threads in the browser layer |
+| `reqwest` blocking | The module does not exist for wasm | The browser uses the fetch backend |
+| `hostname` | Does not compile for wasm | Host identity is injected |
+| `uuid` v4 | Needs the `js` feature for a browser randomness source | The browser feature is explicit |
+| Chroma over HTTP | The browser fetch backend yields `!Send` futures against the `+ Send` store traits | Chroma stays native-only in the current trait shape |
+| Native-only crates | postgres, graph, api, python, sqlite | They stay native; the browser uses PGlite |
+| WASI | Compile-checked only; no WASI runtime was executed | WASI is reported separately and is never inferred from the browser |
+
+# Illustration
+
+```mermaid
+flowchart TB
+    subgraph browser["Browser tab or worker"]
+        page["Workbench page<br/>HTML + JS shell"]
+        adapter["Browser adapters<br/>PGlite transport, OTLP over fetch,<br/>injected config and identity"]
+        wasm["Rust WASM workbench runtime<br/>kogwistar-wasm-workbench"]
+        store["PGlite<br/>Postgres compiled to WebAssembly<br/>IndexedDB or OPFS"]
+        page --> adapter --> wasm --> store
+    end
+
+    subgraph shared["Shared Rust, unchanged"]
+        contracts["kogwistar-contracts<br/>identity, delegation, event contracts"]
+        engine["kogwistar-engine<br/>event reducer, canonical embedding"]
+        agent["kogwistar-agent<br/>harness, attenuation, hooks"]
+        storetraits["kogwistar-store<br/>Send + Sync store traits"]
+        sql["kogwistar-store-sql<br/>the single SQL contract"]
+        wasm --> contracts
+        wasm --> engine
+        wasm --> agent
+        wasm --> storetraits
+        wasm --> sql
+    end
+
+    subgraph native["Native, unchanged"]
+        pg["kogwistar-store-postgres"]
+        chroma["kogwistar-store-chroma"]
+        llm["kogwistar-llm-wiki<br/>product orchestration and MCP"]
+        storetraits -.same traits.-> pg
+        storetraits -.same traits.-> chroma
+        llm --> contracts
+    end
+
+    subgraph parity["Parity gate"]
+        audit["kogwistar-wasm-audit<br/>same scenarios, same fixtures"]
+        audit --> shared
+    end
+
+    style shared fill:#e8f5e9,stroke:#2e7d32
+    style native fill:#eceff1,stroke:#607d8b
+    style browser fill:#fff8e1,stroke:#f9a825
+    style parity fill:#e3f2fd,stroke:#1565c0
+```
+
+# ADR-WBW-001 -- One browser runtime, two transports, one semantics
+
+**Status:** Proposed
+**Decision scope:** Repository boundary, the browser platform boundary, and the
+parity contract.
+
+## Context
+
+The Kogwistar workbench ADR pack in `kogwistar-llm-wiki` defines a browser
+client and application contract for interactive graph exploration. Its Phase 2
+and Phase 3 need a browser data runtime and a renderer.
+
+The measured audit shows the graph, store and agent contracts already compile
+for the browser and already behave identically to the native path. The
+remaining work is therefore a **browser layer**, not a second graph
+implementation.
+
+The browser layer also has a different lifecycle from the product: static
+hosting, no Python runtime, no container, a browser-capable CI runner and a
+static release. Keeping it in the product repository would make the product's
+release pipeline carry a browser runtime it does not otherwise need.
+
+## Decision
+
+Build the browser workbench runtime in its own repository,
+`kogwistar-wasm-workbench`, as a sibling of `kogwistar` and
+`kogwistar-llm-wiki`.
+
+1. **The repository owns only the browser layer.** The Rust/WASM workbench
+   runtime, the browser page, the JavaScript platform adapters, the browser CI
+   gate and the static release.
+2. **The repository owns no domain semantics.** Graph identity, lifecycle,
+   provenance, ACL, events, transactions and vector search stay in Core.
+3. **The PGlite transport is the only platform boundary.** The shared
+   `Send + Sync` store traits and the `impl Future + Send` signatures are
+   unchanged. The browser transport keeps the `JsValue` handle in a thread
+   local and moves the `!Send` promise work into a local task, so the shared
+   contract only ever sees `Send` values.
+4. **Native and browser are the same Rust.** The native socket transport and
+   the browser wasm-bindgen transport both satisfy
+   `kogwistar_store_pglite::transport::PgliteTransport`.
+5. **Parity is a gate, not a claim.** `kogwistar-wasm-audit` runs the same
+   scenarios with the same embedded golden fixtures on both sides and compares
+   the reports check by check.
+
+## Consequences
+
+- The core and the product repositories do not gain a browser build of their
+  own and their CI does not gain browser-runner cost.
+- A change to a shared contract that breaks the browser fails the parity gate
+  in this repository.
+- The browser cannot serve TCP. A browser-hosted MCP endpoint needs a
+  transport decision that is deliberately **not** taken in this pack; see
+  Phase 4.
+
+# ADR-WBW-002 -- The transport is the platform boundary
+
+**Status:** Proposed
+**Decision scope:** How a `!Send` platform reaches a `Send` shared contract.
+
+## Context
+
+Every Kogwistar store trait is `Send + Sync`, and every async method returns
+`impl Future + Send`. That is the native concurrency guarantee. The browser
+has no OS threads, and the JavaScript promise API is `!Send` because it holds
+a `JsValue`.
+
+Two designs were available. The first removes `Send` from the shared traits
+so browser code can hold JavaScript handles directly. The second keeps the
+shared traits unchanged and moves the `!Send` work behind a local task.
+
+## Decision
+
+Keep the shared traits unchanged. Use the second design.
+
+- The browser transport is zero-sized. The `JsValue` database handle lives in
+  a thread local, not in the transport, so the transport stays `Send + Sync`.
+- The `!Send` promise await runs inside
+  `wasm_bindgen_futures::spawn_local`.
+- The `Send` future the shared contract sees awaits a `Send`
+  `futures_channel::oneshot` receiver.
+
+## Consequences
+
+- No native guarantee is weakened. The native runtime keeps its threads, its
+  pools and its concurrency.
+- The browser runtime is single-threaded by construction. The `current_thread`
+  Tokio runtime or `spawn_local` is the only executor.
+- The `!Send` work is confined to one adapter. Every other crate keeps the
+  shared contract verbatim.
+
+# ADR-WBW-003 -- Parity is measured, not asserted
+
+**Status:** Proposed
+**Decision scope:** The evidence a browser capability requires.
+
+## Context
+
+A WASM build that compiles proves very little. The audit already showed one
+case where a crate compiled for the browser and failed at runtime: the
+`PgliteStore` trait upsert inlined a pgvector cast that the browser database
+did not have. The same Rust passed natively because the native PGlite server
+installs pgvector.
+
+## Decision
+
+1. Every scenario lives in one target-agnostic module and is called by both
+   the native test and the browser export.
+2. The shared golden fixtures are embedded with `include_str!`, so both sides
+   consume byte-identical inputs.
+3. The native run and the browser run are compared check by check: same
+   scenario, same check name, same outcome, same count.
+4. The statuses are independent. **Compiles**, **public API available**,
+   **runtime tested in a browser**, **semantically equivalent to native** and
+   **operationally reliable** are five different claims.
+5. A skipped or unrun case is not a pass. `cargo test --no-run` is a compile
+   check, not a runtime test.
+
+## Consequences
+
+- The gate catches the class of defect that compilation cannot: a platform
+  capability the shared code silently assumed.
+- Every new browser capability needs a matching native case, so the native
+  contract stays the reference.
+
+# ADR-WBW-004 -- The browser has no server, and that is a contract
+
+**Status:** Proposed
+**Decision scope:** What the browser layer may claim about serving.
+
+## Context
+
+The Kogwistar product exposes MCP over stdio and over HTTP. The browser can
+neither listen on a TCP socket nor host a CPython process. A browser-hosted
+MCP endpoint therefore needs a transport that the browser does not own.
+
+## Decision
+
+The browser layer does not claim an MCP server role in this pack. It provides:
+
+- a browser-hosted **client** surface for a remote Kogwistar or LLM-Wiki
+  endpoint, and
+- a browser-local **agent and workbench** runtime over PGlite.
+
+A browser-hosted MCP endpoint is deferred to Phase 4 and has to name its
+transport before it is implemented: a Service Worker, a static-hosting proxy,
+or the browser acting only as the client.
+
+## Consequences
+
+- The Phase 1 slice is honest about what it is.
+- The MCP transport decision is made once, with evidence, instead of being
+  implied by a demo.
+
+# Phases
+
+## Phase 1 -- The browser workbench runtime (first slice)
+
+1. Move the browser workbench module out of the product repository into this
+   repository.
+2. Keep the shared Core semantics: the workflow workload, the graph read, the
+   vector query and the transaction boundary all come from Core.
+3. Serve PGlite from the node install instead of vendoring the package into
+   git.
+4. Prove the slice in a real browser: load the module, bind the database, run
+   the workflow workload, read the server version.
+5. Keep the native/browser parity gate green.
+
+**Exit gate:** the browser proof passes in a real browser and the parity gate
+reports the native and the browser runs agreeing on every shared check.
+
+## Phase 2 -- The browser data runtime
+
+1. Implement the viewport planner and the region keys.
+2. Implement the worker-owned cache and the in-flight request deduplication.
+3. Implement cancellation, priority and prefetch.
+4. Implement the event watermark and the gap recovery.
+5. Implement the cache budget and the eviction metrics.
+
+**Exit gate:** drag and pan is not blocked by a slow query, and the cache is
+bounded.
+
+## Phase 3 -- The renderer
+
+1. Implement the camera and the selection.
+2. Implement the level-of-detail aggregation and the hyperedge hub rendering.
+3. Implement the stable positioning and the local layout.
+4. Implement the WebGL baseline and profile before WebGPU.
+5. Implement the accessible entity list and the inspector.
+
+**Exit gate:** the performance benchmark passes on the representative target
+hardware and the dense graph fixtures.
+
+## Phase 4 -- Capabilities and the MCP transport decision
+
+1. Add the lexical and semantic search lanes.
+2. Add the generation identifiers, the cancellation and the context
+   fingerprints.
+3. Decide the browser MCP transport with evidence.
+4. Add the direct CR operations over the shared Core authority.
+5. Add the LLM-Wiki proposal, validate and confirm path over the same
+   authority.
+
+**Exit gate:** the direct and the assisted mutation share the Core authority
+and the same conformance tests.
+
+# Required test graph fixtures
+
+- sparse graph with millions of nodes
+- dense cluster with high-degree hubs
+- multi-participant hyperedges
+- edge-to-edge relationships
+- tombstone-heavy history
+- redirect chains and cycles, following the Core-defined behaviour
+- split and merge lineage
+- ACL-separated workspaces and namespaces
+- concurrent updates while paging
+- high-churn event stream with intentional gaps
+- large payloads and large evidence and provenance arrays
+
+# Required performance dimensions
+
+- total graph population
+- visible entities
+- degree distribution
+- hyperedge participant count
+- page size and bytes
+- network latency and jitter
+- event rate
+- cache memory ceiling
+- zoom level and label density
+- LLM latency and cancellation frequency
+
+# Implementation worker rules
+
+Read the actual Core contracts before coding a mutation path.
+
+Do not re-implement graph, identity, lifecycle, provenance, ACL, event,
+transaction or vector semantics in this repository.
+
+Do not remove a `Send` or `Sync` bound from a shared trait to make a browser
+build compile.
+
+Do not put graph-scale CPU work on the browser main thread.
+
+Do not treat the browser output as committed graph state.
+
+Do not treat a redirect as an identity rewrite.
+
+Do not treat a tombstone as a physical deletion.
+
+Do not flatten hyperedges.
+
+Do not assume WebGPU is available.
+
+Do not claim scalability from small response payloads; measure the backend
+work.
+
+Do not report a browser capability from a compile result.
+
+# Repository references reviewed
+
+Kogwistar Core README: https://github.com/humblemat810/kogwistar/blob/main/README.md
+
+Core PGlite proof: https://github.com/humblemat810/kogwistar/blob/main/docs/wasm_pglite_poc.md
+
+Core browser readiness checklist:
+https://github.com/humblemat810/kogwistar/blob/main/docs/wasm_browser_readiness_checklist.md
+
+WASM compatibility audit:
+https://github.com/humblemat810/kogwistar-llm-wiki/blob/main/doc/wasm_runtime_compatibility_audit.md
+
+LLM-Wiki workbench ADR pack:
+https://github.com/humblemat810/kogwistar-llm-wiki/blob/main/doc/Kogwistar_Workbench_ADR_Pack.md
+
+LLM-Wiki MCP and agent gateway:
+https://github.com/humblemat810/kogwistar-llm-wiki/blob/main/doc/adr_agent_gateway_and_otel.md
+
+Kogwistar agent runtime:
+https://github.com/humblemat810/kogwistar/tree/main/rust/crates/kogwistar-agent-pglite

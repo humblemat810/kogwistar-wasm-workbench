@@ -1,0 +1,62 @@
+﻿// Serve the browser workbench proof page.
+//
+// The page imports PGlite from the node_modules install and the wasm module
+// from the generated package directory.
+//
+// Usage: node scripts/serve.mjs [--port 8000]
+
+import { createServer } from 'node:http'
+import { readFile, stat } from 'node:fs/promises'
+import { dirname, extname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(here, '..')
+const webDir = join(repoRoot, 'crates', 'kogwistar-wasm-workbench', 'web')
+const pgliteDist = join(repoRoot, 'node_modules', '@electric-sql', 'pglite', 'dist')
+
+const portIndex = process.argv.indexOf('--port')
+const port = portIndex >= 0 ? Number(process.argv[portIndex + 1]) : 8000
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.data': 'application/octet-stream',
+  '.json': 'application/json',
+  '.map': 'application/json',
+  '.gz': 'application/gzip',
+  '.d.ts': 'text/plain; charset=utf-8',
+}
+
+function resolveAsset(urlPath) {
+  if (urlPath === '/' || urlPath === '/browser_test.html') return join(webDir, 'browser_test.html')
+  if (urlPath.startsWith('/pkg/')) return join(webDir, 'pkg', urlPath.slice('/pkg/'.length))
+  if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
+  return null
+}
+
+createServer(async (request, response) => {
+  const urlPath = new URL(request.url, 'http://localhost').pathname
+  const asset = resolveAsset(urlPath)
+  if (!asset) {
+    response.writeHead(404).end('not found')
+    return
+  }
+  try {
+    await stat(asset)
+    const body = await readFile(asset)
+    response.writeHead(200, {
+      'Content-Type': MIME[extname(asset)] ?? 'application/octet-stream',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cache-Control': 'no-store',
+    })
+    response.end(body)
+  } catch {
+    response.writeHead(404).end('not found')
+  }
+}).listen(port, '127.0.0.1', () => {
+  console.log(`workbench proof page: http://127.0.0.1:${port}/browser_test.html`)
+})

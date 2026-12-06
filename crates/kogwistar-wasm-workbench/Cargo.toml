@@ -1,0 +1,35 @@
+﻿# The browser workbench layer is a standalone workspace. It depends on the
+# sibling kogwistar core and kogwistar-llm-wiki checkouts by path, so it
+# never joins either repository's workspace manifest and never changes a
+# production crate's public API.
+#
+# The browser target is wasm32-unknown-unknown. The native socket transport
+# and the browser wasm-bindgen transport both satisfy the shared PGlite
+# transport contract, so the same Rust runs in both places.
+[workspace]
+
+[package]
+name = 'kogwistar-wasm-workbench'
+version = '0.1.0'
+edition = '2021'
+license = 'MIT'
+rust-version = '1.91'
+
+[lib]
+crate-type = ['cdylib', 'rlib']
+
+[dependencies]
+futures-channel = '0.3'
+kogwistar-store-pglite = { path = '../../kogwistar/rust/crates/kogwistar-store-pglite' }
+kogwistar-llm-wiki-observability = { path = '../../kogwistar-llm-wiki/rust/crates/kogwistar-llm-wiki-observability' }
+serde = { version = '1', features = ['derive'] }
+serde_json = '1'
+serde-wasm-bindgen = '0.6'
+thiserror = '2'
+wasm-bindgen = '0.2'
+wasm-bindgen-futures = '0.4'
+js-sys = '0.3'
+web-sys = { version = '0.3', features = ['Request', 'RequestInit', 'Response', 'Headers', 'Window', 'Document', 'Event', 'Performance', 'AbortController', 'console'] }
+
+[dev-dependencies]
+wasm-bindgen-test = '0.3'
