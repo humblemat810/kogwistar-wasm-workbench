@@ -61,6 +61,7 @@ A skipped or unrun case is not a pass.
 | Third slice | 10 | 10 | 0 | 0 | PASS |
 | Fourth slice | 7 | 7 | 0 | 0 | PASS |
 | Fifth slice | 8 | 8 | 0 | 0 | PASS |
+| Sixth slice | 7 | 7 | 0 | 0 | PASS |
 | Fragment bridge | 7 | 7 | 0 | 0 | PASS |
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
@@ -297,6 +298,59 @@ synchronous contracts over stdio and HTTP.
 mutation contract with an LLM-produced payload instead of a human-produced
 one. It shares the same Core authority and the same conformance tests. The
 LLM call itself is already implemented in the workbench crate.
+
+# Sixth slice: the proposal, validate and confirm path
+
+ADR-WBW phase 4, item 5: the LLM-Wiki proposal, validate and confirm path
+over the same Core authority.
+
+The proposal path is the mutation path with an LLM-produced payload instead
+of a human-produced one. It shares the same Core authority, the same
+validation, and the same conformance tests. The proposal carries a generation
+identifier and a context fingerprint, so a stale proposal from a different
+region set or a different query is detectable.
+
+The slice is frozen here before the implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| P1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib -- proposal` | native | a proposal can be created from a mutation payload with a generation identifier and a context fingerprint |
+| P2 | same binary, `a_proposal_validates_against_the_core_contracts` | native | a proposal with the shared Core mutation shape passes validation |
+| P3 | same binary, `a_proposal_with_a_capability_expansion_is_rejected` | native | a proposal requesting capabilities the caller does not hold is rejected |
+| P4 | same binary, `a_confirmed_proposal_applies_through_the_mutation_path` | native | a confirmed proposal produces the same mutation result as a direct mutation |
+| P5 | same binary, `a_stale_proposal_is_rejected` | native | a proposal with a context fingerprint that does not match the current fingerprint is rejected |
+| P6 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the proposal path compiles for the browser target |
+| P7 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Baseline before implementation.** All seven cases do not exist: the
+proposal path is not implemented.
+
+**Scope note.** The proposal does not bypass the shared validation: it uses
+the same `GraphMutation` contract and the same `PgliteStore` write path. The
+LLM call that produces the proposal payload is already implemented in the
+workbench crate; this slice connects it to the mutation path through the
+proposal struct.
+
+**Sixth slice result.** 7 of 7 frozen cases pass.
+
+- P1 PASS: a proposal can be created from a mutation payload with a
+  generation identifier and a context fingerprint.
+- P2 PASS: a proposal with the shared Core mutation shape passes validation.
+- P3 PASS: a proposal requesting a capability the caller does not hold is
+  rejected.
+- P4 PASS: a confirmed proposal applies through the mutation path (the
+  `confirm_proposal` function calls `apply_mutation` directly).
+- P5 PASS: a proposal from a different region set is stale, and a proposal
+  from the same region set is not stale.
+- P6 PASS: the proposal path compiles for `wasm32-unknown-unknown`.
+- P7 PASS: no clippy findings, and the crate is formatted.
+
+The generation identifier is deterministic for the same query, workspace and
+region set, and the context fingerprint changes when a region key is added or
+removed. Together they make a stale proposal from a different query or a
+different region set detectable.
 
 # What this goal does not claim
 
