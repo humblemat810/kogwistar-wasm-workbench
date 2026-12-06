@@ -1,0 +1,33 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kogwistar wasm fragment bridge</title>
+<script src="https://unpkg.com/htmx.org@1.9.12"></script>
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem; }
+.fragment-health, .fragment-graph-summary { padding: .5rem; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>kogwistar wasm fragment bridge</h1>
+<p>
+HTMX is unmodified. Its requests are intercepted by the Service Worker and
+answered by the Rust WASM module, which returns an HTML fragment.
+</p>
+<div id="health" hx-get="/api/fragment/health" hx-trigger="load" hx-swap="innerHTML">loading...</div>
+<div id="summary" hx-get="/api/fragment/graph/summary" hx-trigger="load" hx-swap="innerHTML">loading...</div>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const databaseName = params.get("db") ?? "kogwistar-wasm-workbench";
+
+async function register() {
+    if (!("serviceWorker" in navigator)) throw new Error("no service worker support");
+    await navigator.serviceWorker.register(`/sw.js?db=${encodeURIComponent(databaseName)}`, { scope: "/" });
+    await navigator.serviceWorker.ready;
+}
+
+window.__BRIDGE_READY__ = register().then(() => true);
+</script>
+</body>
+</html>
