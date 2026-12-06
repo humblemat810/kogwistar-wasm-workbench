@@ -59,6 +59,7 @@ A skipped or unrun case is not a pass.
 | First slice | 6 | 6 | 0 | 0 | PASS |
 | Second slice | 8 | 8 | 0 | 0 | PASS |
 | Third slice | 10 | 10 | 0 | 0 | PASS |
+| Fourth slice | 7 | - | - | - | NOT STARTED |
 
 **First slice result.** 6 of 6 frozen cases pass.
 
