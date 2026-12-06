@@ -47,6 +47,9 @@ pub struct MutationRequest {
     pub embedding: Option<Vec<f32>>,
     /// The agent principal that authored the mutation.
     pub principal_id: String,
+    /// The entity revision the mutation was built against. The mutation is
+    /// rejected if the current revision is not less than this value.
+    pub entity_revision: i64,
 }
 
 /// Parse a mutation request from a JSON payload.
@@ -87,6 +90,10 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
         .and_then(Value::as_str)
         .unwrap_or("workbench")
         .to_owned();
+    let entity_revision = payload
+        .get("entity_revision")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
     Ok(MutationRequest {
         op,
         entity_kind,
@@ -95,6 +102,7 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
         metadata,
         embedding,
         principal_id,
+        entity_revision,
     })
 }
 
@@ -115,6 +123,56 @@ fn build_record(request: &MutationRequest) -> GraphRecord {
         metadata,
         embedding: request.embedding.clone(),
     }
+}
+
+/// A receipt that proves a mutation was applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MutationReceipt {
+    /// The event sequence after the mutation.
+    pub event_seq: i64,
+    /// The entity revision after the mutation.
+    pub entity_revision: i64,
+    /// The entity identifier.
+    pub entity_id: String,
+    /// The operation that was applied.
+    pub op: String,
+}
+
+/// Read the current entity revision for an entity.
+///
+/// Returns `0` when the entity does not exist, so the first mutation with
+/// `entity_revision = 1` passes the stale check.
+async fn read_entity_revision<T: PgliteTransport>(
+    store: &PgliteStore<T>,
+    entity_id: &str,
+) -> Result<i64, String> {
+    let read = kogwistar_store::GraphProjectionRead {
+        scope: workbench_scope(),
+        table: String::from("gke_nodes"),
+        ids: Some(vec![entity_id.to_owned()]),
+        metadata: kogwistar_store::MetadataFilter::default(),
+        limit: 1,
+    };
+    let statement =
+        kogwistar_store_pglite::graph_projection_records_statement(&store.tables().schema, &read)
+            .map_err(|error| error.to_string())?;
+    let rows = store
+        .transport()
+        .query(&statement)
+        .await
+        .map_err(|error| error.to_string())?;
+    let revision = rows
+        .first()
+        .and_then(|row| row.get("metadata"))
+        .and_then(|metadata| match metadata {
+            Value::String(text) => serde_json::from_str::<Value>(text).ok(),
+            object @ Value::Object(_) => Some(object.clone()),
+            _ => None,
+        })
+        .and_then(|metadata| metadata.get("entity_revision").cloned())
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0);
+    Ok(revision)
 }
 
 /// Build the entity event for a mutation request.
@@ -144,6 +202,17 @@ pub async fn apply_mutation<T: PgliteTransport>(
         .await
         .map_err(|error| format!("schema: {error}"))?;
 
+    // Stale revision rejection: the incoming revision must be greater than
+    // the current one. The first mutation with revision 1 passes because
+    // a non-existent entity has revision 0.
+    let current_revision = read_entity_revision(&store, &request.entity_id).await?;
+    if request.entity_revision <= current_revision {
+        return Err(format!(
+            "stale revision: the incoming entity revision {} is not greater than the current revision {}",
+            request.entity_revision, current_revision
+        ));
+    }
+
     let namespace = WORKBENCH_NAMESPACE.to_owned();
     let record = build_record(request);
     let event = build_event(request);
@@ -166,11 +235,13 @@ pub async fn apply_mutation<T: PgliteTransport>(
         .map_err(|error| format!("the mutation failed: {error}"))?;
 
     let final_seq = next_event_seq(&store, &namespace).await?;
+    let entity_revision = request.entity_revision;
     Ok(json!({
         "op": request.op,
         "entity_id": request.entity_id,
         "entity_kind": request.entity_kind,
         "event_seq": final_seq,
+        "entity_revision": entity_revision,
         "principal_id": request.principal_id,
         "namespace": namespace,
         "status": "applied",
@@ -226,5 +297,18 @@ mod tests {
     fn the_workbench_scope_carries_the_namespace() {
         let scope = workbench_scope();
         assert_eq!(scope.namespace, "workbench-mutations");
+    }
+
+    #[test]
+    fn a_mutation_receipt_carries_the_event_sequence_and_the_revision() {
+        let receipt = MutationReceipt {
+            event_seq: 3,
+            entity_revision: 2,
+            entity_id: "test-node".to_owned(),
+            op: "UPSERT".to_owned(),
+        };
+        assert_eq!(receipt.event_seq, 3);
+        assert_eq!(receipt.entity_revision, 2);
+        assert_eq!(receipt.entity_id, "test-node");
     }
 }
