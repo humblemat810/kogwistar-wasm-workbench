@@ -83,7 +83,10 @@ async function handleMessage(event) {
     }
 }
 
-if (typeof SharedWorkerGlobalScope !== "undefined" && self instanceof SharedWorkerGlobalScope) {
+const sharedWorkerMode = new URL(self.location.href).searchParams.get("mode") === "shared"
+    || (typeof SharedWorkerGlobalScope !== "undefined" && self instanceof SharedWorkerGlobalScope);
+
+if (sharedWorkerMode) {
     self.onconnect = (event) => {
         const port = event.ports[0];
         port.onmessage = handleMessage;
