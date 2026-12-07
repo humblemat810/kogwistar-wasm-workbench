@@ -62,6 +62,7 @@ A skipped or unrun case is not a pass.
 | Fourth slice | 7 | 7 | 0 | 0 | PASS |
 | Fifth slice | 8 | 8 | 0 | 0 | PASS |
 | Sixth slice | 7 | 7 | 0 | 0 | PASS |
+| Seventh slice | 6 | 6 | 0 | 0 | PASS |
 | Fragment bridge | 7 | 7 | 0 | 0 | PASS |
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
@@ -362,6 +363,25 @@ PGlite.
 
 This slice is a transport adapter only. It does not implement graph, agent,
 conversation or memory semantics in JavaScript.
+# Seventh slice: idempotent receipts and stale revision rejection
+
+ADR-WBW phase 5: idempotent receipts and stale revision rejection.
+
+Without these, a concurrent mutation could silently overwrite another's
+changes, and a replayed mutation would appear to succeed even though the
+event store already has the event.
+
+The mutation path adds two guards:
+
+1. **Idempotent receipts**: the mutation returns a receipt that carries the
+   event sequence and the entity revision. Replaying the same mutation (the
+   same event identifier) is a no-op because the entity event store already
+   handles duplicate event identifiers.
+
+2. **Stale revision rejection**: the mutation reads the current entity
+   revision before writing. If the incoming revision is not greater than the
+   current one, the mutation is rejected as stale. This prevents a concurrent
+   mutation from silently overwriting another's changes.
 
 The slice is frozen here before the implementation. A later test may be added
 only for a reproduced regression or an approved contract change, and the
@@ -523,6 +543,39 @@ message types, cursor guard and browser export do not exist.
 
 The sync guard carries transport metadata and a cursor only. It does not
 duplicate Core event, graph, transaction or projection semantics.
+| I1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib -- receipt` | native | the mutation returns a receipt with the event sequence and the entity revision |
+| I2 | same binary, `replaying_the_same_mutation_is_idempotent` | native | replaying the same mutation with the same event identifier does not advance the event sequence |
+| I3 | same binary, `a_stale_revision_is_rejected` | native | a mutation with an entity revision that is not greater than the current one is rejected |
+| I4 | same binary, `a_current_revision_is_accepted` | native | a mutation with an entity revision greater than the current one is accepted |
+| I5 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the receipts and the stale check compile for the browser target |
+| I6 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Baseline before implementation.** All six cases do not exist: the mutation
+path does not track receipts or check for stale revisions.
+
+**Scope note.** The stale revision check is a workbench-level guard. The
+Core's `upsert_graph_projection_record` uses `ON CONFLICT DO UPDATE`, which
+would silently overwrite. The workbench adds the guard before calling the
+Core write path, so the Core contract is unchanged.
+
+**Seventh slice result.** 6 of 6 frozen cases pass.
+
+- I1 PASS: the mutation returns a receipt with the event sequence and the
+  entity revision.
+- I2 PASS: replaying the same mutation with the same revision is rejected as
+  stale, so the event sequence does not advance.
+- I3 PASS: a mutation with a stale revision (not greater than the current
+  one) is rejected with a clear error.
+- I4 PASS: a mutation with a current revision is accepted.
+- I5 PASS: the receipts and the stale check compile for
+  `wasm32-unknown-unknown`.
+- I6 PASS: no clippy findings, and the crate is formatted.
+
+The stale revision check reads the metadata's `entity_revision` from the
+database. The metadata column is returned as a TEXT string (because the
+schema uses `metadata::TEXT` in the SELECT), so the check parses the string
+before reading the revision. Without this the `entity_revision` field would
+be invisible and the stale check would never fire.
 
 # What this goal does not claim
 
