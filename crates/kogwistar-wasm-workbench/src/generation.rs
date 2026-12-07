@@ -5,6 +5,7 @@
 //! so stale results from an earlier generation are detectable. Cancellation is
 //! per generation: cancelling one does not cancel another.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 ///
 /// It is a hash over the query text, the workspace id and the region key set,
 /// so the same triple always produces the same identifier.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GenerationId(String);
 
 impl GenerationId {
@@ -43,7 +44,7 @@ impl GenerationId {
 ///
 /// The fingerprint changes when a region key is added or removed, so a stale
 /// result set from a different region set is detectable.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ContextFingerprint(String);
 
 impl ContextFingerprint {
