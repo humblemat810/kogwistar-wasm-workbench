@@ -799,6 +799,33 @@ list, inspection target and inspector did not exist.
 The complete workbench lib batch passes 67/67. The browser does not derive
 an inspector projection or reinterpret ACL, provenance or lifecycle fields.
 
+# Sixteenth slice: the worker-owned data runtime
+
+ADR-WBW phase 2, items 2 to 5 and its exit gate. Rust owns persistent
+request, cache, queue and watermark state inside the Worker. JavaScript only
+carries commands and opaque payloads. A delayed async adapter proves that a
+slow load does not block the page; it is not presented as a backend latency
+benchmark.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| WC-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- data_runtime::tests::a_completed_region_is_served_from_the_cache` | native | a completed region is returned as a cache hit with its opaque payload |
+| WC-1.2 | same binary, `data_runtime::tests::duplicate_requests_deduplicate_and_a_cancelled_completion_is_rejected` | native | duplicate in-flight requests join one slot and a cancelled completion cannot populate the cache |
+| WC-1.3 | same binary, `data_runtime::tests::the_runtime_schedules_priority_and_fifo` | native | the integrated runtime schedules high priority first and FIFO within one priority |
+| WC-1.4 | same binary, `data_runtime::tests::the_runtime_enforces_the_bounded_lru_cache` | native | integrated completions cannot exceed the budget and evict the least recently used region |
+| WC-1.5 | same binary, `data_runtime::tests::an_event_gap_invalidates_and_schedules_recovery` | native | an event gap invalidates stale state and schedules affected regions for high-priority recovery |
+| WC-1.6 | `node scripts/build-wasm.mjs` | browser compile | the persistent data runtime command export compiles for `wasm32-unknown-unknown` |
+| WC-1.7 | `node scripts/data_runtime_e2e.mjs --browser chromium` | browser | a real Worker reports deduplication, cache hits and bounded LRU metrics |
+| WC-1.8 | same script, cancellation | browser | a cancelled Worker request rejects its late completion |
+| WC-1.9 | same script, event recovery | browser | a sequence gap invalidates stale cache state and schedules recovery |
+| WC-1.10 | same script, delayed adapter | browser | the page still handles a pan/click while the Worker awaits a delayed load |
+| WC-1.11 | same script, page lifecycle | browser | the Worker runtime checks produce no uncaught error |
+| WC-1.12 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
