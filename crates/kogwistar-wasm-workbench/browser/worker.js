@@ -22,8 +22,7 @@ function ensureRuntime(databaseName, seedWorkload = true) {
 async function startRuntime(databaseName, seedWorkload = true) {
     wasm = await import("/pkg/kogwistar_wasm_workbench.js");
     await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
-    db = new PGlite(`idb://${databaseName}`);
-    await db.ready;
+    db = await PGlite.create(`idb://${databaseName}`);
     wasm.bind_database(db);
     // The shared workload creates the graph schema and loads the design
     // fixture, so the fragment routes read real rows.
@@ -44,6 +43,8 @@ self.onmessage = async (event) => {
     try {
         if (message.type === "close") {
             if (db) await db.close();
+            db = null;
+            runtime = null;
             event.ports[0]?.postMessage({ ok: true });
             return;
         }
