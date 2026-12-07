@@ -509,6 +509,21 @@ The slice is frozen here before implementation.
 **Baseline before implementation.** All eleven cases fail because the sync
 message types, cursor guard and browser export do not exist.
 
+**Tenth slice result.** 11 of 11 frozen cases pass.
+
+- SY-1.1 through SY-1.8 PASS: the portable Rust types carry an explicit
+  protocol version, validate the writer lease and namespace, reject a stale
+  epoch, reject gaps without advancing the cursor, and round-trip the durable
+  checkpoint.
+- SY-1.9 and SY-1.10 PASS in real Chromium and Firefox: the WASM export
+  applies the shared contiguous batch and rejects a sequence gap.
+- SY-1.11 PASS: the sync protocol compiles for `wasm32-unknown-unknown`.
+- The additional workbench unit/integration batch passes 63 of 63, and fmt
+  plus Clippy with warnings denied pass.
+
+The sync guard carries transport metadata and a cursor only. It does not
+duplicate Core event, graph, transaction or projection semantics.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

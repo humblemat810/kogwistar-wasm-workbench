@@ -152,6 +152,18 @@ async function run() {
       authorityResults?.expansionRejected === true,
       JSON.stringify(authorityResults),
     )
+    const syncResults = await page.evaluate(() => window.__SYNC_RESULTS__)
+    check(
+      'the browser applies the shared contiguous sync batch',
+      syncResults?.checkpoint?.last_seq === 2
+        && syncResults?.checkpoint?.namespace === 'browser-sync',
+      JSON.stringify(syncResults),
+    )
+    check(
+      'the browser rejects a sync sequence gap',
+      syncResults?.syncGapRejected === true,
+      JSON.stringify(syncResults),
+    )
 
     check('browser: no page errors', errors.length === 0, errors.join(' | '))
     check('browser: chromium or firefox', browserName !== '', browserName)

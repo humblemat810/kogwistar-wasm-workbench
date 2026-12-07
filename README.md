@@ -59,3 +59,8 @@ The browser delegation adapter also uses the Core
 `DelegationAuthorityV1` contract directly. The browser may attenuate an
 effect-owner parent authority, but it cannot mint broader authority or supply
 its own graph-write principal.
+
+The executable single-writer sync messages live in
+`crates/kogwistar-wasm-workbench/src/sync.rs`. They enforce the namespace,
+writer epoch and contiguous sequence rules without reimplementing Core event
+or graph semantics.

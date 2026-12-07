@@ -71,6 +71,40 @@ loadBtn.addEventListener("click", async () => {
       expansionRejected = true;
     }
     window.__AUTHORITY_RESULTS__ = { narrowed, expansionRejected };
+    const syncLease = {
+      protocol_version: 1,
+      namespace: "browser-sync",
+      writer_id: "browser-writer",
+      epoch: 1,
+    };
+    const syncBatch = {
+      protocol_version: 1,
+      namespace: "browser-sync",
+      writer_epoch: 1,
+      from_seq: 1,
+      through_seq: 2,
+      events: [1, 2].map((seq) => ({
+        protocol_version: 1,
+        namespace: "browser-sync",
+        seq,
+        event_id: `event-${seq}`,
+        payload: { seq },
+      })),
+    };
+    const checkpoint = JSON.parse(await wasm.apply_sync_batch_json(
+      JSON.stringify(syncLease),
+      JSON.stringify(syncBatch),
+    ));
+    let syncGapRejected = false;
+    try {
+      await wasm.apply_sync_batch_json(
+        JSON.stringify(syncLease),
+        JSON.stringify({ ...syncBatch, from_seq: 2, through_seq: 2, events: [syncBatch.events[1]] }),
+      );
+    } catch (_error) {
+      syncGapRejected = true;
+    }
+    window.__SYNC_RESULTS__ = { checkpoint, syncGapRejected };
     log("WASM module loaded (kogwistar-wasm-workbench).", "pass");
     loadBtn.disabled = true;
     initDb();

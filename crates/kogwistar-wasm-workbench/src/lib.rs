@@ -22,6 +22,7 @@ pub mod authority;
 pub mod data_runtime;
 pub mod generation;
 pub mod search_lane;
+pub mod sync;
 
 pub mod render_model;
 
@@ -54,6 +55,21 @@ pub fn derive_browser_authority_json(
     let child = authority::derive_browser_authority(&parent, &delegated_by, Some(&requested))
         .map_err(|error| JsValue::from_str(&error))?;
     serde_json::to_string(&child).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Apply one contiguous sync batch and return the durable checkpoint.
+#[wasm_bindgen]
+pub fn apply_sync_batch_json(lease_json: String, batch_json: String) -> Result<String, JsValue> {
+    let lease: sync::WriterLease = serde_json::from_str(&lease_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid sync writer lease: {error}")))?;
+    let batch: sync::SyncBatch = serde_json::from_str(&batch_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid sync batch: {error}")))?;
+    let mut state = sync::NamespaceSyncState::new(lease)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let checkpoint = state
+        .apply_batch(&batch)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_json::to_string(&checkpoint).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 /// Dispatch an HTMX fragment request and return the response as JSON.
