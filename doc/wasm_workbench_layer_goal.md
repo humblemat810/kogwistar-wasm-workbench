@@ -648,6 +648,32 @@ crates.
   remain green.
 - The complete workbench unit batch passes 49 of 49.
 
+# Thirteenth slice: selection and prefetch scheduling
+
+ADR-WBW phases 2.3 and 3.1: priority, prefetch, cancellation and the camera
+selection. Rust owns the ordered prefetch queue and the selection hit test;
+the browser shell only sends screen coordinates and draws the result. This
+slice does not add graph semantics, identity, ACL or ranking logic.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| SP-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_selection_returns_the_nearest_visible_entity` | native | the selection returns the nearest visible entity inside the hit radius |
+| SP-1.2 | same binary, `render_model::tests::a_selection_prefers_the_lowest_identifier_on_a_tie` | native | an exact tie chooses the sorted entity with the lowest identifier |
+| SP-1.3 | same binary, `render_model::tests::a_selection_returns_nothing_outside_the_hit_radius` | native | no entity or hub is selected when the point misses the hit radius |
+| SP-1.4 | same binary, `render_model::tests::a_selection_returns_a_hub_at_hub_zoom` | native | a hub hit returns the hub identifiers and count instead of recreating a node |
+| SP-1.5 | same binary, `data_runtime::tests::a_prefetch_queue_runs_high_priority_before_low` | native | the queue orders by priority and preserves arrival order within a priority |
+| SP-1.6 | same binary, `data_runtime::tests::a_prefetch_queue_deduplicates_and_cancels_one_region` | native | duplicate regions join one slot and cancellation removes only that slot |
+| SP-1.7 | same binary, `data_runtime::tests::a_prefetch_plan_skips_cached_regions` | native | the plan skips keys already present in the bounded cache |
+| SP-1.8 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the selection and scheduler compile for the browser target |
+| SP-1.9 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | the WebGL shell calls the Rust selection export and records entity and hub selections |
+| SP-1.10 | same script, prefetch check | browser | the page records a Rust-planned queue that orders priorities and skips a cached region |
+| SP-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+| SP-1.12 | same browser script, page lifecycle | browser | the page has no uncaught error |
+
 The conversation execution exposed one Core browser blocker: native operation
 duration used `std::time::Instant`, which traps in a browser. Core PR #96 now
 uses the native clock on native targets and `web_time::Instant` in the browser,
