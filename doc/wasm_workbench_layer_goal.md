@@ -484,6 +484,31 @@ The browser does not mint its own authority. The effect owner supplies the
 parent authority, the browser may only attenuate it, and the graph mutation
 uses the derived `delegated_by` as its principal.
 
+# Tenth slice: executable single-writer sync messages
+
+The eighth slice defines the wire and failure rules. This slice adds the
+portable Rust message types and cursor guard that enforce those rules without
+owning graph or event semantics.
+
+The slice is frozen here before implementation.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| SY-1.1 | `cargo test -p kogwistar-wasm-workbench --lib -- sync::tests::the_protocol_version_is_explicit` | native | every sync message carries protocol version 1 |
+| SY-1.2 | same binary, `sync::tests::a_writer_lease_requires_a_namespace_and_writer` | native | an incomplete writer lease is rejected |
+| SY-1.3 | same binary, `sync::tests::a_stale_writer_epoch_is_rejected` | native | an old epoch cannot write into the namespace |
+| SY-1.4 | same binary, `sync::tests::a_batch_for_another_namespace_is_rejected` | native | namespace coordinates cannot cross |
+| SY-1.5 | same binary, `sync::tests::a_contiguous_batch_advances_the_cursor` | native | an in-order batch advances exactly through its last sequence |
+| SY-1.6 | same binary, `sync::tests::a_sequence_gap_is_rejected_without_advancing` | native | a gap fails and leaves the cursor unchanged |
+| SY-1.7 | same binary, `sync::tests::an_invalid_batch_range_is_rejected` | native | declared and event sequence ranges must agree |
+| SY-1.8 | same binary, `sync::tests::a_checkpoint_round_trips` | native | namespace, epoch, cursor and projection version survive serialization |
+| SY-1.9 | `node scripts/proof_e2e.mjs --browser chromium` | browser | the WASM export accepts the shared contiguous batch |
+| SY-1.10 | same binary, the authority expansion check | browser | the WASM export rejects a sequence gap |
+| SY-1.11 | `cargo build -p kogwistar-wasm-workbench --target wasm32-unknown-unknown` | browser compile | the sync protocol compiles for the browser target |
+
+**Baseline before implementation.** All eleven cases fail because the sync
+message types, cursor guard and browser export do not exist.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
