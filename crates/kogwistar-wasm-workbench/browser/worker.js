@@ -46,6 +46,7 @@ self.onmessage = async (event) => {
             db = null;
             runtime = null;
             event.ports[0]?.postMessage({ ok: true });
+            setTimeout(() => self.close(), 0);
             return;
         }
         if (message.type === "fragment") {
