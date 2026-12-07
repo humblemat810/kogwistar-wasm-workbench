@@ -79,7 +79,7 @@ impl CachedRegion {
 }
 
 /// Why a cached region was dropped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum EvictionReason {
     /// The region was dropped because the budget was exceeded.
     Budget,
@@ -97,7 +97,7 @@ impl fmt::Display for EvictionReason {
 }
 
 /// What the cache did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CacheMetrics {
     /// How many regions are in the cache.
     pub entries: usize,
@@ -201,6 +201,16 @@ impl RegionCache {
     /// What the cache did so far.
     pub fn metrics(&self) -> &CacheMetrics {
         &self.metrics
+    }
+
+    fn record_deduplicated(&mut self) {
+        self.metrics.deduplicated += 1;
+    }
+
+    fn drain(&mut self) -> Vec<RegionKey> {
+        let entries = std::mem::take(&mut self.entries);
+        self.metrics.entries = 0;
+        entries.into_keys().collect()
     }
 
     /// How many regions the cache holds.
@@ -335,6 +345,14 @@ impl PrefetchQueue {
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
+
+    fn contains(&self, key: &RegionKey) -> bool {
+        self.slots.iter().any(|slot| slot.key == *key)
+    }
+
+    fn drain(&mut self) -> Vec<RegionKey> {
+        self.slots.drain(..).map(|slot| slot.key).collect()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -358,6 +376,126 @@ pub fn plan_prefetch(requests: &[PrefetchRequest], cached_keys: &[RegionKey]) ->
     PrefetchPlan {
         regions: queue.peek_order(),
         skipped,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RegionHit {
+    pub key: RegionKey,
+    pub payload: serde_json::Value,
+    pub watermark: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RegionRequest {
+    Hit(RegionHit),
+    Scheduled { deduplicated: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GapRecovery {
+    pub gap: (i64, i64),
+    pub regions: Vec<RegionKey>,
+}
+
+#[derive(Debug)]
+pub struct BrowserDataRuntime {
+    cache: RegionCache,
+    queue: PrefetchQueue,
+    in_flight: BTreeMap<RegionKey, PrefetchPriority>,
+    watermark: EventWatermark,
+}
+
+impl BrowserDataRuntime {
+    pub fn new(cache_budget: usize) -> Self {
+        Self {
+            cache: RegionCache::new(cache_budget),
+            queue: PrefetchQueue::new(),
+            in_flight: BTreeMap::new(),
+            watermark: EventWatermark::new(),
+        }
+    }
+
+    pub fn request(&mut self, key: RegionKey, priority: PrefetchPriority) -> RegionRequest {
+        if let Some(region) = self.cache.get(&key) {
+            return RegionRequest::Hit(RegionHit {
+                key: region.key.clone(),
+                payload: region.payload.clone(),
+                watermark: region.watermark,
+            });
+        }
+        if self.in_flight.contains_key(&key) || self.queue.contains(&key) {
+            self.cache.record_deduplicated();
+            return RegionRequest::Scheduled { deduplicated: true };
+        }
+        self.queue.push(key, priority);
+        RegionRequest::Scheduled {
+            deduplicated: false,
+        }
+    }
+
+    pub fn next_request(&mut self) -> Option<RegionKey> {
+        let slot = self.queue.take()?;
+        self.in_flight.insert(slot.key.clone(), slot.priority);
+        Some(slot.key)
+    }
+
+    pub fn complete_request(
+        &mut self,
+        key: RegionKey,
+        payload: serde_json::Value,
+        watermark: i64,
+    ) -> bool {
+        if self.in_flight.remove(&key).is_none() {
+            return false;
+        }
+        self.cache.put(CachedRegion::new(key, payload, watermark));
+        true
+    }
+
+    pub fn cancel_request(&mut self, key: &RegionKey) -> bool {
+        let cancelled_in_flight = self.in_flight.remove(key).is_some();
+        let cancelled_queued = self.queue.cancel(key);
+        cancelled_in_flight || cancelled_queued
+    }
+
+    pub fn apply_event(&mut self, seq: i64) -> Option<GapRecovery> {
+        let gap = self.watermark.advance_to(seq)?;
+        let mut regions = self.cache.drain();
+        regions.extend(self.in_flight.keys().cloned());
+        regions.extend(self.queue.drain());
+        self.in_flight.clear();
+        regions.sort();
+        regions.dedup();
+        for key in &regions {
+            self.queue.push(key.clone(), PrefetchPriority::High);
+        }
+        Some(GapRecovery { gap, regions })
+    }
+
+    pub fn cache_contains(&self, key: &RegionKey) -> bool {
+        self.cache.contains(key)
+    }
+
+    pub fn cache_len(&self) -> usize {
+        self.cache.len()
+    }
+
+    pub fn cache_metrics(&self) -> CacheMetrics {
+        self.cache.metrics().clone()
+    }
+
+    pub fn queued_len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn in_flight_len(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    pub fn last_seq(&self) -> i64 {
+        self.watermark.last_seq()
     }
 }
 
@@ -588,5 +726,108 @@ mod tests {
         ));
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.metrics().evictions.len(), 1);
+    }
+
+    fn complete_region(runtime: &mut BrowserDataRuntime, key: RegionKey, watermark: i64) {
+        runtime.request(key.clone(), PrefetchPriority::Normal);
+        assert_eq!(runtime.next_request(), Some(key.clone()));
+        assert!(runtime.complete_request(key, json!({"nodes": []}), watermark));
+    }
+
+    #[test]
+    fn a_completed_region_is_served_from_the_cache() {
+        let mut runtime = BrowserDataRuntime::new(2);
+        let key = region(VIEWPORT_A.0, VIEWPORT_A.1, 1);
+        assert!(matches!(
+            runtime.request(key.clone(), PrefetchPriority::Normal),
+            RegionRequest::Scheduled {
+                deduplicated: false
+            }
+        ));
+        assert_eq!(runtime.next_request(), Some(key.clone()));
+        assert!(runtime.complete_request(key.clone(), json!({"nodes": ["alpha"]}), 4));
+        match runtime.request(key.clone(), PrefetchPriority::Normal) {
+            RegionRequest::Hit(hit) => {
+                assert_eq!(hit.key, key);
+                assert_eq!(hit.payload, json!({"nodes": ["alpha"]}));
+                assert_eq!(hit.watermark, 4);
+            }
+            RegionRequest::Scheduled { .. } => panic!("completed region must be a hit"),
+        }
+    }
+
+    #[test]
+    fn duplicate_requests_deduplicate_and_a_cancelled_completion_is_rejected() {
+        let mut runtime = BrowserDataRuntime::new(2);
+        let key = region(VIEWPORT_A.0, VIEWPORT_A.1, 1);
+        runtime.request(key.clone(), PrefetchPriority::Normal);
+        assert_eq!(runtime.next_request(), Some(key.clone()));
+        assert!(matches!(
+            runtime.request(key.clone(), PrefetchPriority::High),
+            RegionRequest::Scheduled { deduplicated: true }
+        ));
+        assert!(runtime.cancel_request(&key));
+        assert!(!runtime.complete_request(key.clone(), json!({"stale": true}), 4));
+        assert!(!runtime.cache_contains(&key));
+        assert!(matches!(
+            runtime.request(key, PrefetchPriority::Normal),
+            RegionRequest::Scheduled {
+                deduplicated: false
+            }
+        ));
+    }
+
+    #[test]
+    fn the_runtime_schedules_priority_and_fifo() {
+        let mut runtime = BrowserDataRuntime::new(4);
+        let low = region([0.0, 0.0], [10.0, 10.0], 1);
+        let high = region([20.0, 20.0], [30.0, 30.0], 1);
+        let high_after = region([40.0, 40.0], [50.0, 50.0], 1);
+        runtime.request(low.clone(), PrefetchPriority::Low);
+        runtime.request(high.clone(), PrefetchPriority::High);
+        runtime.request(high_after.clone(), PrefetchPriority::High);
+        assert_eq!(runtime.next_request(), Some(high));
+        assert_eq!(runtime.next_request(), Some(high_after));
+        assert_eq!(runtime.next_request(), Some(low));
+    }
+
+    #[test]
+    fn the_runtime_enforces_the_bounded_lru_cache() {
+        let mut runtime = BrowserDataRuntime::new(2);
+        let first = region([0.0, 0.0], [10.0, 10.0], 1);
+        let second = region([20.0, 20.0], [30.0, 30.0], 1);
+        let third = region([40.0, 40.0], [50.0, 50.0], 1);
+        complete_region(&mut runtime, first.clone(), 1);
+        runtime.request(first.clone(), PrefetchPriority::Normal);
+        complete_region(&mut runtime, second.clone(), 1);
+        complete_region(&mut runtime, third.clone(), 1);
+        assert_eq!(runtime.cache_len(), 2);
+        assert!(!runtime.cache_contains(&first));
+        assert!(runtime.cache_contains(&second));
+        assert!(runtime.cache_contains(&third));
+    }
+
+    #[test]
+    fn an_event_gap_invalidates_and_schedules_recovery() {
+        let mut runtime = BrowserDataRuntime::new(4);
+        let first = region([0.0, 0.0], [10.0, 10.0], 1);
+        let second = region([20.0, 20.0], [30.0, 30.0], 1);
+        let in_flight = region([40.0, 40.0], [50.0, 50.0], 1);
+        complete_region(&mut runtime, first.clone(), 1);
+        complete_region(&mut runtime, second.clone(), 1);
+        runtime.request(in_flight.clone(), PrefetchPriority::Normal);
+        assert_eq!(runtime.next_request(), Some(in_flight.clone()));
+        assert!(runtime.apply_event(1).is_none());
+        let recovery = runtime.apply_event(3).expect("a gap needs recovery");
+        assert_eq!(recovery.gap, (2, 2));
+        assert_eq!(recovery.regions.len(), 3);
+        assert_eq!(runtime.cache_len(), 0);
+        assert!(!runtime.complete_request(in_flight, json!({"stale": true}), 1));
+        assert!(recovery.regions.contains(&first));
+        assert!(recovery.regions.contains(&second));
+        assert!(matches!(
+            runtime.request(first, PrefetchPriority::Low),
+            RegionRequest::Scheduled { deduplicated: true }
+        ));
     }
 }

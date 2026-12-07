@@ -19,9 +19,16 @@ function ensureRuntime(databaseName, seedWorkload = true) {
     return runtime;
 }
 
+async function ensureWasm() {
+    if (!wasm) {
+        wasm = await import("/pkg/kogwistar_wasm_workbench.js");
+        await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
+    }
+    return wasm;
+}
+
 async function startRuntime(databaseName, seedWorkload = true) {
-    wasm = await import("/pkg/kogwistar_wasm_workbench.js");
-    await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
+    await ensureWasm();
     db = await PGlite.create(`idb://${databaseName}`);
     wasm.bind_database(db);
     // The shared workload creates the graph schema and loads the design
@@ -71,6 +78,14 @@ async function handleMessage(event) {
             responseTarget(event, message)?.postMessage({ ok: true });
             return;
         }
+        if (message.type === "data-runtime") {
+            const runtime = await ensureWasm();
+            const response = JSON.parse(await runtime.data_runtime_command_json(
+                JSON.stringify(message.command),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
         responseTarget(event, message)?.postMessage({
             ok: false,
             error: `unknown message: ${message.type}`,
@@ -79,6 +94,7 @@ async function handleMessage(event) {
         responseTarget(event, message)?.postMessage({
             ok: false,
             error: String(error && error.stack ? error.stack : error),
+            id: message.id,
         });
     }
 }

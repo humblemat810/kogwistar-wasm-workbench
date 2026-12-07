@@ -25,6 +25,77 @@ pub mod sync;
 
 pub mod render_model;
 
+thread_local! {
+    static DATA_RUNTIME: RefCell<data_runtime::BrowserDataRuntime> =
+        RefCell::new(data_runtime::BrowserDataRuntime::new(2));
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum DataRuntimeCommand {
+    Configure {
+        budget: usize,
+    },
+    Request {
+        key: data_runtime::RegionKey,
+        priority: data_runtime::PrefetchPriority,
+    },
+    Next,
+    Complete {
+        key: data_runtime::RegionKey,
+        payload: Value,
+        watermark: i64,
+    },
+    Cancel {
+        key: data_runtime::RegionKey,
+    },
+    Event {
+        seq: i64,
+    },
+    Metrics,
+}
+
+/// Execute one command against the Worker-owned persistent data runtime.
+#[wasm_bindgen]
+pub fn data_runtime_command_json(command_json: String) -> Result<String, JsValue> {
+    let command: DataRuntimeCommand = serde_json::from_str(&command_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid data runtime command: {error}")))?;
+    DATA_RUNTIME.with(|runtime| {
+        let mut runtime = runtime.borrow_mut();
+        let response = match command {
+            DataRuntimeCommand::Configure { budget } => {
+                *runtime = data_runtime::BrowserDataRuntime::new(budget);
+                serde_json::json!({"configured": true})
+            }
+            DataRuntimeCommand::Request { key, priority } => {
+                serde_json::to_value(runtime.request(key, priority))
+                    .map_err(|error| JsValue::from_str(&error.to_string()))?
+            }
+            DataRuntimeCommand::Next => serde_json::json!({"key": runtime.next_request()}),
+            DataRuntimeCommand::Complete {
+                key,
+                payload,
+                watermark,
+            } => serde_json::json!({
+                "accepted": runtime.complete_request(key, payload, watermark),
+            }),
+            DataRuntimeCommand::Cancel { key } => {
+                serde_json::json!({"cancelled": runtime.cancel_request(&key)})
+            }
+            DataRuntimeCommand::Event { seq } => {
+                serde_json::json!({"recovery": runtime.apply_event(seq)})
+            }
+            DataRuntimeCommand::Metrics => serde_json::json!({
+                "cache": runtime.cache_metrics(),
+                "queued": runtime.queued_len(),
+                "in_flight": runtime.in_flight_len(),
+                "last_seq": runtime.last_seq(),
+            }),
+        };
+        serde_json::to_string(&response).map_err(|error| JsValue::from_str(&error.to_string()))
+    })
+}
+
 /// Select an entity or hub in a Rust-owned render frame.
 #[wasm_bindgen]
 pub fn select_render_frame_json(

@@ -9,6 +9,7 @@
     "serve": "node scripts/serve.mjs",
     "test:browser": "node scripts/proof_e2e.mjs",
     "test:webgl": "node scripts/webgl_e2e.mjs",
+    "test:data-runtime": "node scripts/data_runtime_e2e.mjs",
     "test:fragment": "node crates/kogwistar-wasm-workbench/browser/fragment_e2e.mjs",
     "test:sse": "node --test crates/kogwistar-wasm-workbench/browser/sse_shim.test.mjs && node crates/kogwistar-wasm-workbench/browser/sse_e2e.mjs --browser chromium",
     "test:parity": "cargo test --manifest-path crates/kogwistar-wasm-audit/Cargo.toml --test native_parity -- --nocapture",

@@ -116,6 +116,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:webgl
 
+      - name: Verify the Worker data runtime
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:data-runtime
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright

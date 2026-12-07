@@ -826,14 +826,35 @@ reason has to be recorded.
 | WC-1.11 | same script, page lifecycle | browser | the Worker runtime checks produce no uncaught error |
 | WC-1.12 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
 
+**Result: 12/12 PASS.** The baseline compile failed because the integrated
+`BrowserDataRuntime` and its request/recovery types did not exist.
+
+- WC-1.1 through WC-1.5 PASS: completed regions become cache hits, duplicate
+  in-flight requests deduplicate, late completions after cancellation are
+  rejected, priority/FIFO is preserved, the LRU budget is enforced, and an
+  event gap invalidates cached/in-flight/queued regions before scheduling
+  high-priority recovery.
+- WC-1.6 PASS: `node scripts/build-wasm.mjs` compiles the persistent command
+  ABI for `wasm32-unknown-unknown`.
+- WC-1.7 through WC-1.11 PASS in real Chromium: a dedicated Worker owns the
+  Rust state, reports deduplication/hits/evictions, rejects a stale cancelled
+  completion, recovers a `[2, 2]` event gap, and accepts a delayed load while
+  the page handles a real pan click. No page error occurs.
+- WC-1.12 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 72/72. Fragment, worker SSE and the
+full PGlite browser proof also pass after the shared Worker change. The
+delayed adapter proves the Phase 2 non-blocking behaviour and bounded cache;
+it is not a network/backend performance benchmark.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
   a TCP socket; the transport decision is Phase 4 in the ADR pack.
 - It does not claim a WASI runtime. WASI is compile-checked separately and is
   never inferred from the browser.
-- It does not claim the worker-owned cache or the final
-  representative-target-hardware performance gate.
+- It does not claim the final representative-target-hardware performance
+  gate.
 - It does not claim the native-only capabilities: the Postgres store, the
   Chroma store in its current trait shape, the axum API and the CPython
   bridge.
