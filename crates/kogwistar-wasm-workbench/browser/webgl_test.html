@@ -68,6 +68,17 @@
           JSON.stringify(cachedKeys),
         ));
 
+        const layoutWorker = new Worker("/webgl_layout_worker.js", { type: "module" });
+        const workerResult = await new Promise((resolve, reject) => {
+          layoutWorker.onmessage = (event) => resolve(event.data);
+          layoutWorker.onerror = (event) => reject(new Error(event.message));
+          layoutWorker.postMessage({ run: "dense-layout" });
+        });
+        layoutWorker.terminate();
+        if (workerResult.error) fail(workerResult.error);
+        const profile = workerResult.profile;
+        const dense = workerResult.dense;
+
         const canvas = document.querySelector("#canvas");
         const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
         if (!gl) fail("WebGL2 is unavailable");
@@ -113,6 +124,7 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
         gl.enableVertexAttribArray(position);
         gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
 
+        const drawStarted = performance.now();
         let drawCalls = 0;
         for (const entity of individual.entities) {
           if (!entity.visible) continue;
@@ -123,6 +135,7 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           gl.drawArrays(gl.TRIANGLES, 0, 3);
           drawCalls += 1;
         }
+        profile.drawMs = performance.now() - drawStarted;
 
         const first = individual.entities[0];
         const pixel = new Uint8Array(4);
@@ -134,6 +147,9 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
         results.frames = { individual, hub };
         results.selection = { entity: entitySelection, hub: hubSelection };
         results.prefetch = prefetch;
+        results.dense = { ...dense, worker: workerResult.worker };
+        profile.renderer = results.renderer;
+        results.profile = profile;
         results.drawCalls = drawCalls;
         results.nonTransparentPixel = Array.from(pixel);
         results.glError = gl.getError();
@@ -148,6 +164,13 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           selectionHub: hubSelection?.kind === "hub" && hubSelection.ids.length === 3,
           prefetchOrder: prefetch.regions?.[0]?.lower?.[0] === 30 && prefetch.regions?.[1]?.lower?.[0] === 10,
           prefetchSkipsCache: prefetch.skipped?.length === 1,
+          denseFixture: dense.nodeCount === 128 && dense.edgeCount === 1025,
+          denseLayout: workerResult.worker === true && dense.remainingCollisions === 0,
+          profileDimensions: profile.population === 1153
+            && profile.visibleEntities === 1153
+            && profile.payloadBytes > 0
+            && ["fixtureMs", "frameMs", "layoutMs", "drawMs"].every((key) => Number.isFinite(profile[key]))
+            && typeof profile.renderer === "string",
         };
         results.pass = Object.values(results.flags).every(Boolean);
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);

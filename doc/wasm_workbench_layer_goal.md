@@ -732,6 +732,31 @@ reason has to be recorded.
 | DL-1.10 | same script, page lifecycle | browser | the page has no uncaught error |
 | DL-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
 
+**Result: 11/11 PASS.** The baseline compile failed because `local_layout`,
+`LocalLayout` and `dense_region_payload` did not exist.
+
+- DL-1.1 through DL-1.3 PASS: the deterministic grid layout preserves sorted
+  identifiers, separates visible collisions, and leaves hidden entities, hubs
+  and draw-call counts unchanged.
+- DL-1.4 and DL-1.5 PASS: native and browser use the same Rust-generated
+  fixture with 128 nodes, 1024 ordinary edges and one multi-participant
+  hyperedge. Its 1153 visible entities have finite positions and zero
+  remaining collisions.
+- DL-1.6 PASS: `node scripts/build-wasm.mjs` compiles both new Rust exports
+  for `wasm32-unknown-unknown`.
+- DL-1.7 through DL-1.10 PASS in real Chromium. A module Worker calls
+  `dense_fixture_json`, `render_frame_json` and `local_layout_json`; the main
+  thread only draws the small WebGL baseline and records the Worker result.
+  JavaScript does not calculate the layout or the collision predicate.
+- DL-1.11 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 63/63. The recorded Chromium run
+uses SwiftShader and reports 1153 visible entities, 116766 payload bytes,
+fixture/frame/layout/draw durations of 109.6/157.1/103.1/0.4 ms, and no page
+error. These are profiling observations, not a portable latency threshold.
+The representative-target-hardware performance exit gate therefore remains
+open rather than being inferred from this run.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

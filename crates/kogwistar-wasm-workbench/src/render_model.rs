@@ -339,7 +339,7 @@ pub fn visible_entities<'a>(
     visible
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrameEntity {
     pub id: String,
     pub label: String,
@@ -351,7 +351,7 @@ pub struct RenderFrameEntity {
     pub aggregated_ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrameHub {
     pub cell: [i64; 2],
     pub center: [f64; 2],
@@ -359,7 +359,7 @@ pub struct RenderFrameHub {
     pub ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrame {
     pub viewport: [f64; 2],
     pub zoom: f64,
@@ -435,6 +435,127 @@ pub fn select_render_frame(
             label: entity.label.clone(),
             distance: distance_squared.sqrt(),
         })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalLayout {
+    pub frame: RenderFrame,
+    pub collision_groups: usize,
+    pub moved_entities: usize,
+    pub remaining_collisions: Option<usize>,
+}
+
+fn count_remaining_collisions(frame: &RenderFrame, min_separation: f64) -> usize {
+    let mut grid = BTreeMap::<[i64; 2], Vec<[f64; 2]>>::new();
+    let mut collisions = 0;
+    let limit = min_separation * min_separation;
+    for entity in frame.entities.iter().filter(|entity| entity.visible) {
+        let position = entity.screen_position;
+        let cell = [
+            (position[0] / min_separation).floor() as i64,
+            (position[1] / min_separation).floor() as i64,
+        ];
+        for x in (cell[0] - 1)..=(cell[0] + 1) {
+            for y in (cell[1] - 1)..=(cell[1] + 1) {
+                if let Some(others) = grid.get(&[x, y]) {
+                    collisions += others
+                        .iter()
+                        .filter(|other| squared_distance(position, **other) < limit)
+                        .count();
+                }
+            }
+        }
+        grid.entry(cell).or_default().push(position);
+    }
+    collisions
+}
+
+pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
+    let mut layout = frame.clone();
+    if !min_separation.is_finite() || min_separation <= 0.0 {
+        return LocalLayout {
+            frame: layout,
+            collision_groups: 0,
+            moved_entities: 0,
+            remaining_collisions: None,
+        };
+    }
+    let mut groups = BTreeMap::<[i64; 2], Vec<usize>>::new();
+    for (index, entity) in frame.entities.iter().enumerate() {
+        if entity.visible {
+            let cell = [
+                (entity.screen_position[0] / min_separation).floor() as i64,
+                (entity.screen_position[1] / min_separation).floor() as i64,
+            ];
+            groups.entry(cell).or_default().push(index);
+        }
+    }
+    let mut collision_groups = 0;
+    let mut moved_entities = 0;
+    for (_, mut indices) in groups {
+        if indices.len() < 2 {
+            continue;
+        }
+        indices.sort_by(|left, right| frame.entities[*left].id.cmp(&frame.entities[*right].id));
+        collision_groups += 1;
+        moved_entities += indices.len();
+        let count = indices.len();
+        let center = indices.iter().fold([0.0, 0.0], |mut center, index| {
+            let position = frame.entities[*index].screen_position;
+            center[0] += position[0] / count as f64;
+            center[1] += position[1] / count as f64;
+            center
+        });
+        let columns = (count as f64).sqrt().ceil() as usize;
+        let rows = count.div_ceil(columns);
+        for (rank, index) in indices.into_iter().enumerate() {
+            let column = rank % columns;
+            let row = rank / columns;
+            layout.entities[index].screen_position = [
+                center[0] + (column as f64 - (columns - 1) as f64 / 2.0) * min_separation,
+                center[1] + (row as f64 - (rows - 1) as f64 / 2.0) * min_separation,
+            ];
+        }
+    }
+    let remaining_collisions = count_remaining_collisions(&layout, min_separation);
+    LocalLayout {
+        frame: layout,
+        collision_groups,
+        moved_entities,
+        remaining_collisions: Some(remaining_collisions),
+    }
+}
+
+pub fn dense_region_payload() -> Value {
+    const NODE_COUNT: usize = 128;
+    const EDGES_PER_NODE: usize = 8;
+    let nodes: Vec<Value> = (0..NODE_COUNT)
+        .map(|index| {
+            let id = format!("node-{index:04}");
+            serde_json::json!({"id": id, "label": id})
+        })
+        .collect();
+    let mut edges = Vec::with_capacity(NODE_COUNT * EDGES_PER_NODE + 1);
+    for source in 0..NODE_COUNT {
+        for offset in 1..=EDGES_PER_NODE {
+            let target = (source + offset) % NODE_COUNT;
+            let source_id = format!("node-{source:04}");
+            let target_id = format!("node-{target:04}");
+            edges.push(serde_json::json!({
+                "id": format!("edge-{source:04}-{offset:02}"),
+                "label": format!("{source_id} to {target_id}"),
+                "source_ids": [source_id],
+                "target_ids": [target_id],
+            }));
+        }
+    }
+    edges.push(serde_json::json!({
+        "id": "hyperedge-hub",
+        "label": "Hyperedge hub",
+        "source_ids": ["node-0000", "node-0001"],
+        "target_ids": ["node-0002", "node-0003", "node-0004"],
+    }));
+    serde_json::json!({"nodes": nodes, "edges": edges})
 }
 
 pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> RenderFrame {
@@ -602,5 +723,158 @@ mod tests {
             .entities
             .iter()
             .all(|entity| entity.lod == LodLevel::Hub));
+    }
+
+    fn layout_entity(id: &str, screen_position: [f64; 2], visible: bool) -> RenderFrameEntity {
+        RenderFrameEntity {
+            id: String::from(id),
+            label: String::from(id),
+            is_edge: false,
+            screen_position,
+            visible,
+            lod: LodLevel::Individual,
+            aggregated_count: 1,
+            aggregated_ids: Vec::new(),
+        }
+    }
+
+    fn layout_frame(entities: Vec<RenderFrameEntity>, hubs: Vec<RenderFrameHub>) -> RenderFrame {
+        RenderFrame {
+            viewport: [800.0, 600.0],
+            zoom: 1.0,
+            lod: LodLevel::Individual,
+            entities,
+            hubs,
+            draw_calls: 3,
+        }
+    }
+
+    #[test]
+    fn a_local_layout_is_deterministic_and_preserves_entities() {
+        let payload = json!({"nodes": [
+            {"id": "zeta", "label": "Zeta"},
+            {"id": "alpha", "label": "Alpha"},
+            {"id": "beta", "label": "Beta"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let first = local_layout(&frame, 8.0);
+        let second = local_layout(&frame, 8.0);
+        assert_eq!(
+            serde_json::to_value(&first).expect("first layout serializes"),
+            serde_json::to_value(&second).expect("second layout serializes"),
+        );
+        let ids: Vec<&str> = first
+            .frame
+            .entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["alpha", "beta", "zeta"]);
+    }
+
+    #[test]
+    fn a_local_layout_separates_colliding_visible_entities() {
+        let frame = layout_frame(
+            vec![
+                layout_entity("a", [400.0, 300.0], true),
+                layout_entity("b", [400.5, 300.5], true),
+                layout_entity("c", [400.25, 300.75], true),
+            ],
+            Vec::new(),
+        );
+        let layout = local_layout(&frame, 10.0);
+        for (index, entity) in layout.frame.entities.iter().enumerate() {
+            for other in layout.frame.entities.iter().skip(index + 1) {
+                assert!(
+                    squared_distance(entity.screen_position, other.screen_position) >= 100.0,
+                    "{} and {} still collide",
+                    entity.id,
+                    other.id,
+                );
+            }
+        }
+        assert_eq!(layout.collision_groups, 1);
+        assert_eq!(layout.moved_entities, 3);
+        assert_eq!(layout.remaining_collisions, Some(0));
+    }
+
+    #[test]
+    fn a_local_layout_preserves_hidden_entities_hubs_and_draw_calls() {
+        let hidden = layout_entity("hidden", [20.0, 20.0], false);
+        let hub = RenderFrameHub {
+            cell: [1, 2],
+            center: [50.0, 60.0],
+            count: 4,
+            ids: vec![String::from("a"), String::from("b")],
+        };
+        let frame = layout_frame(
+            vec![
+                layout_entity("a", [400.0, 300.0], true),
+                layout_entity("b", [400.5, 300.5], true),
+                hidden.clone(),
+            ],
+            vec![hub.clone()],
+        );
+        let layout = local_layout(&frame, 10.0);
+        let laid_out_hidden = layout
+            .frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "hidden")
+            .expect("hidden entity remains");
+        assert_eq!(laid_out_hidden.screen_position, hidden.screen_position);
+        assert_eq!(layout.frame.hubs, vec![hub]);
+        assert_eq!(layout.frame.draw_calls, frame.draw_calls);
+    }
+
+    #[test]
+    fn the_dense_fixture_is_deterministic_and_has_high_degree_hubs() {
+        let first = dense_region_payload();
+        let second = dense_region_payload();
+        assert_eq!(first, second);
+        assert_eq!(first["nodes"].as_array().expect("nodes").len(), 128);
+        let edges = first["edges"].as_array().expect("edges");
+        assert_eq!(edges.len(), 1025);
+        let mut degree = std::collections::BTreeMap::<String, usize>::new();
+        for edge in edges {
+            for endpoint in edge["source_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(edge["target_ids"].as_array().into_iter().flatten())
+            {
+                *degree
+                    .entry(endpoint.as_str().expect("endpoint id").to_owned())
+                    .or_default() += 1;
+            }
+        }
+        assert!(degree.values().copied().max().expect("a maximum degree") >= 16);
+        assert!(edges.iter().any(|edge| {
+            edge["source_ids"].as_array().map_or(0, Vec::len)
+                + edge["target_ids"].as_array().map_or(0, Vec::len)
+                >= 3
+        }));
+    }
+
+    #[test]
+    fn the_dense_fixture_layout_is_finite_and_separated() {
+        let frame = render_frame(&dense_region_payload(), [800.0, 600.0], 1.0);
+        let layout = local_layout(&frame, 4.0);
+        let visible: Vec<&RenderFrameEntity> = layout
+            .frame
+            .entities
+            .iter()
+            .filter(|entity| entity.visible)
+            .collect();
+        assert!(visible.iter().all(|entity| entity
+            .screen_position
+            .iter()
+            .all(|coordinate| coordinate.is_finite())));
+        assert_eq!(layout.remaining_collisions, Some(0));
+        for (index, entity) in visible.iter().enumerate() {
+            for other in visible.iter().skip(index + 1) {
+                assert!(squared_distance(entity.screen_position, other.screen_position) >= 16.0);
+            }
+        }
     }
 }

@@ -53,6 +53,22 @@ pub fn plan_prefetch_json(
     serde_json::to_string(&plan).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// Return the deterministic dense workload used by native and browser profiling.
+#[wasm_bindgen]
+pub fn dense_fixture_json() -> Result<String, JsValue> {
+    serde_json::to_string(&render_model::dense_region_payload())
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Apply the deterministic local collision layout in Rust.
+#[wasm_bindgen]
+pub fn local_layout_json(frame_json: String, min_separation: f64) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let layout = render_model::local_layout(&frame, min_separation);
+    serde_json::to_string(&layout).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Build a browser render frame without running graph semantics in JavaScript.
 #[wasm_bindgen]
 pub fn render_frame_json(

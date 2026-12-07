@@ -19,6 +19,7 @@ const mime = {
 
 function resolveAsset(urlPath) {
   if (urlPath === "/" || urlPath === "/webgl_test.html") return join(webDir, "webgl_test.html");
+  if (urlPath === "/webgl_layout_worker.js") return join(webDir, "webgl_layout_worker.js");
   if (urlPath.startsWith("/pkg/")) return join(webDir, "pkg", urlPath.slice(5));
   if (urlPath.startsWith("/vendor/pglite/")) return join(pgliteDist, urlPath.slice(15));
   return null;
@@ -103,6 +104,26 @@ async function main() {
         && results.prefetch?.skipped?.length === 1,
       JSON.stringify(results.prefetch),
     );
+    check(
+      "DL-1.7: browser obtains the Rust dense fixture",
+      results.dense?.nodeCount === 128 && results.dense?.edgeCount === 1025,
+      JSON.stringify(results.dense),
+    );
+    check(
+      "DL-1.8: browser records the Rust local layout",
+      results.dense?.worker === true && results.dense?.remainingCollisions === 0 && results.dense?.movedEntities > 0,
+      JSON.stringify(results.dense),
+    );
+    check(
+      "DL-1.9: browser records profiling dimensions",
+      results.profile?.population === 1153
+        && results.profile?.visibleEntities === 1153
+        && results.profile?.payloadBytes > 0
+        && ["fixtureMs", "frameMs", "layoutMs", "drawMs"].every((key) => Number.isFinite(results.profile?.[key]))
+        && typeof results.profile?.renderer === "string",
+      JSON.stringify(results.profile),
+    );
+    check("DL-1.10: dense page lifecycle has no errors", errors.length === 0, errors.join(" | "));
   } finally {
     await browser.close();
     server.close();
