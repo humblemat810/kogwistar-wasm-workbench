@@ -63,7 +63,7 @@ pub fn recall_memory_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     #[test]
     fn the_conversation_registry_contains_native_answer_operations() {
