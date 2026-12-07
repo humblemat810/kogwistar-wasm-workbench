@@ -79,6 +79,7 @@ self.addEventListener("fetch", (event) => {
                     headers: {
                         "Content-Type": "text/html; charset=utf-8",
                         "HX-Trigger": JSON.stringify({ "fragment:served": { route: url.pathname } }),
+                        "X-Kogwistar-Transport": "service-worker",
                     },
                 });
             } catch (error) {
