@@ -38,15 +38,24 @@ async function handleFragment(message) {
     return JSON.parse(raw);
 }
 
-self.onmessage = async (event) => {
+function responseTarget(event, message) {
+    if (message?.responsePort) return message.responsePort;
+    if (event.ports?.[0]) return event.ports[0];
+    if (event.target && typeof event.target.postMessage === "function") return event.target;
+    return null;
+}
+
+async function handleMessage(event) {
     const message = event.data;
     try {
         if (message.type === "close") {
             if (db) await db.close();
             db = null;
             runtime = null;
-            event.ports[0]?.postMessage({ ok: true });
-            setTimeout(() => self.close(), 0);
+            responseTarget(event, message)?.postMessage({ ok: true });
+            if (typeof SharedWorkerGlobalScope === "undefined") {
+                setTimeout(() => self.close(), 0);
+            }
             return;
         }
         if (message.type === "fragment") {
@@ -54,16 +63,31 @@ self.onmessage = async (event) => {
                 ...message,
                 databaseName: message.databaseName ?? "kogwistar-wasm-workbench",
             });
-            event.ports[0]?.postMessage({ ok: true, response });
+            responseTarget(event, message)?.postMessage({ ok: true, response });
             return;
         }
         if (message.type === "prepare") {
             await ensureRuntime(message.databaseName);
-            event.ports[0]?.postMessage({ ok: true });
+            responseTarget(event, message)?.postMessage({ ok: true });
             return;
         }
-        event.ports[0]?.postMessage({ ok: false, error: `unknown message: ${message.type}` });
+        responseTarget(event, message)?.postMessage({
+            ok: false,
+            error: `unknown message: ${message.type}`,
+        });
     } catch (error) {
-        event.ports[0]?.postMessage({ ok: false, error: String(error && error.stack ? error.stack : error) });
+        responseTarget(event, message)?.postMessage({
+            ok: false,
+            error: String(error && error.stack ? error.stack : error),
+        });
     }
-};
+}
+
+if (typeof SharedWorkerGlobalScope !== "undefined" && self instanceof SharedWorkerGlobalScope) {
+    self.onconnect = (event) => {
+        const port = event.ports[0];
+        port.onmessage = handleMessage;
+    };
+} else {
+    self.onmessage = handleMessage;
+}
