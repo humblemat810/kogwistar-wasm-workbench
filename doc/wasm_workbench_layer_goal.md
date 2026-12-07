@@ -901,6 +901,26 @@ and abrupt Worker restart in this Chromium run. It is not a guarantee for an
 uncommitted transaction, browser-process crash, OS power loss or storage
 quota failure. SQL atomicity and browser-storage durability remain separate.
 
+# Eighteenth slice: page durability and Firefox
+
+G4 requires evidence after a page reload and after abrupt page termination;
+Worker-only restarts do not prove that dimension. This slice reuses the same
+mutation/read contracts and IndexedDB name across page lifetimes, then runs
+the same proof in Chromium and Firefox. ADR-WBW-005 already decides the MCP
+role: the browser is a client, so no duplicate MCP server is implemented.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| PG-1.1 | `node scripts/page_durability_e2e.mjs --browser chromium` | browser | a clean page reload reads the committed node/event/embedding from the same IndexedDB database |
+| PG-1.2 | same script, abrupt page termination | browser | a second committed group is read after the previous page closes without a clean shutdown |
+| PG-1.3 | `node scripts/page_durability_e2e.mjs --browser firefox` | browser | the same commit/reload/abrupt-reopen sequence passes in Firefox |
+| PG-1.4 | both browser runs, page lifecycle | browser | neither browser reports an uncaught page error |
+| PG-1.5 | `.github/workflows/ci.yml`, `package.json` | CI | both real-browser page durability commands run in CI |
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
