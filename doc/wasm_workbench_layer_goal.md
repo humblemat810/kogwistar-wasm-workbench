@@ -608,6 +608,30 @@ the script reads the canvas and confirms a non-transparent pixel. The browser
 must call the generated JavaScript wrappers (`import init, * as wasmModule`),
 not the raw `WebAssembly.Instance.exports` object.
 
+# Twelfth slice: browser conversation and memory crates
+
+The browser runtime consumes the extracted `kogwistar-conversation` and
+`kogwistar-llm-wiki-memory` crates directly. It does not recreate their
+contracts in JavaScript.
+
+The slice is frozen here before implementation.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| CM-1.1 | `cargo test -p kogwistar-wasm-workbench --lib -- browser_services::tests::the_conversation_registry_contains_native_answer_operations` | native | the shared conversation registry is reachable from the browser runtime |
+| CM-1.2 | same binary, `browser_services::tests::the_conversation_step_executes_through_the_shared_registry` | native | a conversation operation executes through the Core runtime contract |
+| CM-1.3 | same binary, `browser_services::tests::memory_capture_and_recall_use_the_portable_memory_crate` | native | capture and recall use the extracted memory crate |
+| CM-1.4 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | both extracted crates compile in the browser runtime |
+| CM-1.5 | `node scripts/proof_e2e.mjs --browser chromium` | browser | the WASM export exposes the shared conversation operation registry |
+| CM-1.6 | same binary, the browser memory check | browser | the browser captures and recalls a memory record |
+| CM-1.7 | same binary, the browser conversation check | browser | the browser executes a shared conversation operation |
+| CM-1.8 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --all-targets --locked -- -D warnings` | native | the integrated crates have no lint findings |
+| CM-1.9 | same browser proof | browser | the existing graph, authority and sync checks remain green |
+
+**Baseline before implementation.** All nine cases fail because the workbench
+crate does not depend on or export the extracted conversation and memory
+crates.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
