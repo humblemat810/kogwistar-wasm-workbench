@@ -705,6 +705,33 @@ duration used `std::time::Instant`, which traps in a browser. Core PR #96 now
 uses the native clock on native targets and `web_time::Instant` in the browser,
 preserving native duration telemetry and operation semantics.
 
+# Fourteenth slice: dense local layout and profiling
+
+ADR-WBW phase 3, items 3 and 4: the local layout and the WebGL profile
+before any WebGPU decision. Rust owns the deterministic collision layout and
+the dense fixture. The browser only invokes the exports, draws the frame and
+measures wall-clock durations. This slice records profiling dimensions; it
+does not invent a hardware-independent latency threshold or claim the final
+representative-hardware performance gate.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| DL-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_local_layout_is_deterministic_and_preserves_entities` | native | the local layout is deterministic and preserves ordered entity identifiers |
+| DL-1.2 | same binary, `render_model::tests::a_local_layout_separates_colliding_visible_entities` | native | visible entities in one collision cell are at least the requested separation apart |
+| DL-1.3 | same binary, `render_model::tests::a_local_layout_preserves_hidden_entities_hubs_and_draw_calls` | native | hidden entities, hubs and the draw-call count are unchanged |
+| DL-1.4 | same binary, `render_model::tests::the_dense_fixture_is_deterministic_and_has_high_degree_hubs` | native | the shared dense fixture is deterministic, has high-degree nodes and retains a multi-participant hyperedge |
+| DL-1.5 | same binary, `render_model::tests::the_dense_fixture_layout_is_finite_and_separated` | native | the dense workload produces only finite positions and no visible collision |
+| DL-1.6 | `node scripts/build-wasm.mjs` | browser compile | the dense fixture and local layout exports compile for `wasm32-unknown-unknown` |
+| DL-1.7 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | a real browser obtains the dense fixture from Rust |
+| DL-1.8 | same script, dense layout | browser | the browser records the Rust local layout and its collision check |
+| DL-1.9 | same script, profile dimensions | browser | the page records population, visible entities, payload bytes, fixture/layout/frame/draw durations and renderer |
+| DL-1.10 | same script, page lifecycle | browser | the page has no uncaught error |
+| DL-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
