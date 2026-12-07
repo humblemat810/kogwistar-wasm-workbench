@@ -847,6 +847,32 @@ full PGlite browser proof also pass after the shared Worker change. The
 delayed adapter proves the Phase 2 non-blocking behaviour and bounded cache;
 it is not a network/backend performance benchmark.
 
+# Seventeenth slice: PGlite durability and recovery
+
+The browser durability proof reuses the real mutation transaction and Core
+read/vector contracts. A repeated UPSERT intentionally reuses its event id,
+so the projection write must roll back when event append fails. Clean and
+abrupt Worker restarts then reopen the same IndexedDB database. PostgreSQL
+transaction atomicity is asserted separately from browser-storage durability.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| DG-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- mutation::tests::repeated_upserts_reuse_the_event_identity` | native | the rollback fixture really reuses the event identity |
+| DG-1.2 | same binary, `durability::tests::the_report_preserves_records_and_vector_evidence` | native | the report preserves document, metadata, embedding and vector evidence without ranking claims |
+| DG-1.3 | `node scripts/build-wasm.mjs` | browser compile | the mutation and durability exports compile for `wasm32-unknown-unknown` |
+| DG-1.4 | `node scripts/durability_e2e.mjs --browser chromium` | browser | a duplicate event append rolls back the second projection write and does not advance the event sequence |
+| DG-1.5 | same script, clean reload | browser | a clean Worker restart reopens the same database and returns the committed node/event/embedding |
+| DG-1.6 | same script, lifecycle filtering | browser | a tombstoned record remains in the projection but is excluded by the active-metadata vector filter |
+| DG-1.7 | same script, abrupt restart | browser | a second committed group survives abrupt Worker termination and reopen |
+| DG-1.8 | same script, event sequence | browser | successful commits report sequence 1/2/3/4 and the rollback adds no event |
+| DG-1.9 | same script, vector limitation | browser | the report exposes id-ordered fallback evidence without claiming pgvector ranking |
+| DG-1.10 | same script, page lifecycle | browser | the durability proof produces no uncaught error |
+| DG-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
