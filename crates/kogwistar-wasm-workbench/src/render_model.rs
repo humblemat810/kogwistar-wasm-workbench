@@ -344,6 +344,8 @@ pub struct RenderFrameEntity {
     pub id: String,
     pub label: String,
     pub is_edge: bool,
+    #[serde(default)]
+    pub record: Value,
     pub screen_position: [f64; 2],
     pub visible: bool,
     pub lod: LodLevel,
@@ -367,6 +369,111 @@ pub struct RenderFrame {
     pub entities: Vec<RenderFrameEntity>,
     pub hubs: Vec<RenderFrameHub>,
     pub draw_calls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleEntity {
+    pub id: String,
+    pub label: String,
+    pub is_edge: bool,
+    pub lod: LodLevel,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleHub {
+    pub cell: [i64; 2],
+    pub count: usize,
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleList {
+    pub entities: Vec<AccessibleEntity>,
+    pub hubs: Vec<AccessibleHub>,
+}
+
+pub fn accessible_render_frame(frame: &RenderFrame) -> AccessibleList {
+    let mut entities: Vec<&RenderFrameEntity> = if frame.lod == LodLevel::Hub {
+        Vec::new()
+    } else {
+        frame
+            .entities
+            .iter()
+            .filter(|entity| entity.visible)
+            .collect()
+    };
+    entities.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut hubs = frame.hubs.clone();
+    hubs.sort_by_key(|hub| hub.cell);
+    AccessibleList {
+        entities: entities
+            .into_iter()
+            .map(|entity| AccessibleEntity {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                is_edge: entity.is_edge,
+                lod: entity.lod,
+            })
+            .collect(),
+        hubs: hubs
+            .into_iter()
+            .map(|hub| AccessibleHub {
+                cell: hub.cell,
+                count: hub.count,
+                ids: hub.ids,
+            })
+            .collect(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectionTarget {
+    Entity(String),
+    Hub([i64; 2]),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Inspection {
+    Entity {
+        id: String,
+        label: String,
+        is_edge: bool,
+        record: Value,
+    },
+    Hub {
+        cell: [i64; 2],
+        count: usize,
+        ids: Vec<String>,
+    },
+}
+
+pub fn inspect_render_frame(frame: &RenderFrame, target: &InspectionTarget) -> Option<Inspection> {
+    match target {
+        InspectionTarget::Entity(id) if frame.lod != LodLevel::Hub => frame
+            .entities
+            .iter()
+            .find(|entity| entity.visible && entity.id == *id)
+            .map(|entity| Inspection::Entity {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                is_edge: entity.is_edge,
+                record: entity.record.clone(),
+            }),
+        InspectionTarget::Entity(_) => None,
+        InspectionTarget::Hub(cell) => {
+            frame
+                .hubs
+                .iter()
+                .find(|hub| hub.cell == *cell)
+                .map(|hub| Inspection::Hub {
+                    cell: hub.cell,
+                    count: hub.count,
+                    ids: hub.ids.clone(),
+                })
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -575,6 +682,7 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
             id: entity.id.clone(),
             label: entity.label.clone(),
             is_edge: entity.is_edge,
+            record: entity.record.clone(),
             screen_position: camera.world_to_screen(entity.position),
             visible: entity.visible,
             lod: entity.lod,
@@ -730,6 +838,7 @@ mod tests {
             id: String::from(id),
             label: String::from(id),
             is_edge: false,
+            record: json!({"id": id}),
             screen_position,
             visible,
             lod: LodLevel::Individual,
@@ -876,5 +985,88 @@ mod tests {
                 assert!(squared_distance(entity.screen_position, other.screen_position) >= 16.0);
             }
         }
+    }
+
+    #[test]
+    fn the_accessible_list_is_sorted_and_excludes_hidden_entities() {
+        let frame = layout_frame(
+            vec![
+                layout_entity("b", [400.0, 300.0], true),
+                layout_entity("a", [401.0, 301.0], true),
+                layout_entity("hidden", [20.0, 20.0], false),
+            ],
+            Vec::new(),
+        );
+        let list = accessible_render_frame(&frame);
+        let ids: Vec<&str> = list
+            .entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["a", "b"]);
+        assert!(list.hubs.is_empty());
+    }
+
+    #[test]
+    fn the_accessible_list_reports_hub_identifiers_and_count() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let list = accessible_render_frame(&frame);
+        assert!(list.entities.is_empty());
+        assert_eq!(list.hubs.len(), 1);
+        assert_eq!(list.hubs[0].count, 3);
+        assert_eq!(list.hubs[0].ids, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_entity_inspector_returns_the_exact_core_record() {
+        let record = json!({
+            "id": "alpha",
+            "label": "Alpha",
+            "provenance": {"source": "core-fixture", "evidence": ["e1"]},
+            "acl": ["reader"],
+            "lifecycle": "active",
+        });
+        let frame = render_frame(&json!({"nodes": [record.clone()]}), [800.0, 600.0], 1.0);
+        let inspection =
+            inspect_render_frame(&frame, &InspectionTarget::Entity(String::from("alpha")))
+                .expect("the entity is inspected");
+        assert_eq!(
+            inspection,
+            Inspection::Entity {
+                id: String::from("alpha"),
+                label: String::from("Alpha"),
+                is_edge: false,
+                record,
+            }
+        );
+    }
+
+    #[test]
+    fn the_hub_inspector_returns_members_and_unknown_targets_are_empty() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let hub = frame.hubs[0].clone();
+        assert_eq!(
+            inspect_render_frame(&frame, &InspectionTarget::Hub(hub.cell)),
+            Some(Inspection::Hub {
+                cell: hub.cell,
+                count: hub.count,
+                ids: hub.ids,
+            })
+        );
+        assert!(
+            inspect_render_frame(&frame, &InspectionTarget::Entity(String::from("missing")))
+                .is_none()
+        );
+        assert!(inspect_render_frame(&frame, &InspectionTarget::Hub([99, 99])).is_none());
     }
 }

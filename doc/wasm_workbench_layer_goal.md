@@ -781,14 +781,32 @@ reason has to be recorded.
 | AX-1.9 | same script, page lifecycle | browser | the accessible interactions produce no uncaught error |
 | AX-1.10 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
 
+**Result: 10/10 PASS.** The baseline compile failed because the accessible
+list, inspection target and inspector did not exist.
+
+- AX-1.1 and AX-1.2 PASS: Rust returns sorted visible entities, excludes
+  hidden entities, and exposes hub identifiers and counts at hub zoom.
+- AX-1.3 and AX-1.4 PASS: entity inspection preserves the complete opaque
+  Core record, hub inspection preserves members/count, and unknown targets
+  return no inspection.
+- AX-1.5 PASS: `node scripts/build-wasm.mjs` compiles both new exports for
+  `wasm32-unknown-unknown`.
+- AX-1.6 through AX-1.9 PASS in real Chromium: the DOM buttons follow the
+  Rust order, real Playwright clicks inspect an entity and a hub, the entity
+  record is exactly equal to the frame record, and no page error occurs.
+- AX-1.10 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 67/67. The browser does not derive
+an inspector projection or reinterpret ACL, provenance or lifecycle fields.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
   a TCP socket; the transport decision is Phase 4 in the ADR pack.
 - It does not claim a WASI runtime. WASI is compile-checked separately and is
   never inferred from the browser.
-- It does not claim the workbench renderer, the viewport planner or the
-  worker cache. Those are Phase 2 and Phase 3.
+- It does not claim the worker-owned cache or the final
+  representative-target-hardware performance gate.
 - It does not claim the native-only capabilities: the Postgres store, the
   Chroma store in its current trait shape, the axum API and the CPython
   bridge.

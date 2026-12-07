@@ -69,6 +69,29 @@ pub fn local_layout_json(frame_json: String, min_separation: f64) -> Result<Stri
     serde_json::to_string(&layout).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// Return the visible, ordered accessibility model for a render frame.
+#[wasm_bindgen]
+pub fn accessible_render_frame_json(frame_json: String) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let list = render_model::accessible_render_frame(&frame);
+    serde_json::to_string(&list).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Inspect an entity or hub without projecting away its Core record.
+#[wasm_bindgen]
+pub fn inspect_render_frame_json(
+    frame_json: String,
+    target_json: String,
+) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let target: render_model::InspectionTarget = serde_json::from_str(&target_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid inspection target: {error}")))?;
+    let inspection = render_model::inspect_render_frame(&frame, &target);
+    serde_json::to_string(&inspection).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Build a browser render frame without running graph semantics in JavaScript.
 #[wasm_bindgen]
 pub fn render_frame_json(

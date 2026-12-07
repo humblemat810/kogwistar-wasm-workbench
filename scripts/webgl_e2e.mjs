@@ -85,6 +85,13 @@ async function main() {
         const pageState = await page.evaluate(() => document.body.innerText);
         throw new Error(`${error.message}\npage state:\n${pageState}`);
       });
+    const accessibleEntityIds = await page.locator("#accessible-entities button").evaluateAll(
+      (buttons) => buttons.map((button) => button.dataset.entityId),
+    );
+    await page.locator("#accessible-entities button").first().click();
+    await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.kind === "entity");
+    await page.locator("#accessible-hubs button").first().click();
+    await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.hub?.kind === "hub");
     const results = await page.evaluate(() => window.__WEBGL_RESULTS__);
 
     check("WG-1.4: WebGL consumes the Rust frame", results.frames.individual.entities.length === 3, JSON.stringify(results.frames));
@@ -124,6 +131,27 @@ async function main() {
       JSON.stringify(results.profile),
     );
     check("DL-1.10: dense page lifecycle has no errors", errors.length === 0, errors.join(" | "));
+    check(
+      "AX-1.6: accessible DOM follows Rust order",
+      JSON.stringify(accessibleEntityIds) === JSON.stringify(results.accessible?.entityIds)
+        && JSON.stringify(accessibleEntityIds) === JSON.stringify(["alpha", "beta", "zeta"]),
+      JSON.stringify({ accessibleEntityIds, rust: results.accessible }),
+    );
+    const alphaFrame = results.frames.individual.entities.find((entity) => entity.id === "alpha");
+    check(
+      "AX-1.7: entity inspector returns the exact Core record",
+      results.inspection?.entity?.kind === "entity"
+        && JSON.stringify(results.inspection.entity.record) === JSON.stringify(alphaFrame?.record),
+      JSON.stringify(results.inspection.entity),
+    );
+    check(
+      "AX-1.8: hub inspector returns members and count",
+      results.inspection?.hub?.kind === "hub"
+        && results.inspection.hub.count === results.frames.hub.hubs[0].count
+        && JSON.stringify(results.inspection.hub.ids) === JSON.stringify(results.frames.hub.hubs[0].ids),
+      JSON.stringify(results.inspection.hub),
+    );
+    check("AX-1.9: accessible interactions have no errors", errors.length === 0, errors.join(" | "));
   } finally {
     await browser.close();
     server.close();
