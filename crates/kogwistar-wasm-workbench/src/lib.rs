@@ -6,7 +6,12 @@
 //! decodes the returned rows into kogwistar contract types. The JavaScript on
 //! the page only creates the PGlite instance and hands it to this module.
 
+use kogwistar_store_pglite::transport::PgliteTransport;
+use kogwistar_store_pglite::workload::run_workflow_graph_workload as run_shared_workload;
+use kogwistar_store_pglite::Statement;
+use serde_json::Value;
 use std::cell::RefCell;
+use transport::PgliteWasmTransport;
 use wasm_bindgen::prelude::*;
 
 pub mod transport;
@@ -168,4 +173,50 @@ mod tests {
 #[wasm_bindgen]
 pub fn module_marker() -> String {
     String::from("kogwistar-wasm-workbench")
+}
+
+/// Ask the bound PGlite for its server version.
+#[wasm_bindgen]
+pub async fn server_version() -> Result<String, JsValue> {
+    let transport = PgliteWasmTransport::new();
+    let statement = Statement {
+        sql: String::from("SELECT version() AS version"),
+        params: Vec::new(),
+    };
+    let rows = transport
+        .query(&statement)
+        .await
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    rows.first()
+        .and_then(|row| row.get("version"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| JsValue::from_str("PGlite did not report a server version"))
+}
+
+/// Run the default workflow graph workload against the bound PGlite.
+#[wasm_bindgen]
+pub async fn run_workflow_graph_workload(schema: String) -> Result<JsValue, JsValue> {
+    run_shared_workload(&PgliteWasmTransport::new(), &schema)
+        .await
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+        .and_then(|report| {
+            let value = serde_json::json!({
+                "workflow_id": report.workflow_id,
+                "nodes_loaded": report.nodes_loaded,
+                "edges_loaded": report.edges_loaded,
+                "node_ids": report.node_ids,
+                "edge_id": report.edge_id,
+                "edge_source_ids": report.edge_source_ids,
+                "edge_target_ids": report.edge_target_ids,
+                "edge_relation": report.edge_relation,
+                "endpoints_resolve": report.endpoints_resolve,
+                "edge_is_hyperedge": report.edge_is_hyperedge,
+                "edge_evidence_accepted": report.edge_evidence_accepted,
+                "missing_evidence_rejected": report.missing_evidence_rejected,
+                "consistent": report.consistent,
+            });
+            serde_wasm_bindgen::to_value(&value)
+                .map_err(|error| JsValue::from_str(&error.to_string()))
+        })
 }
