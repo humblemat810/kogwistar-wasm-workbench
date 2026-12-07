@@ -757,6 +757,30 @@ error. These are profiling observations, not a portable latency threshold.
 The representative-target-hardware performance exit gate therefore remains
 open rather than being inferred from this run.
 
+# Fifteenth slice: accessible entities and the inspector
+
+ADR-WBW phase 3, item 5: the accessible entity list and the inspector.
+Rust owns the visible, ordered list and returns the opaque Core record to the
+inspector. The browser only creates accessible buttons and displays the
+selected Rust result; it does not reinterpret provenance, ACL or graph state.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| AX-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::the_accessible_list_is_sorted_and_excludes_hidden_entities` | native | the accessible list is sorted by identifier and excludes hidden entities |
+| AX-1.2 | same binary, `render_model::tests::the_accessible_list_reports_hub_identifiers_and_count` | native | hub-level accessibility reports the hub identifiers and count |
+| AX-1.3 | same binary, `render_model::tests::the_entity_inspector_returns_the_exact_core_record` | native | the inspector returns the opaque Core record without projection drift |
+| AX-1.4 | same binary, `render_model::tests::the_hub_inspector_returns_members_and_unknown_targets_are_empty` | native | hub inspection returns identifiers/count and an unknown target returns no inspection |
+| AX-1.5 | `node scripts/build-wasm.mjs` | browser compile | the accessibility and inspector exports compile for `wasm32-unknown-unknown` |
+| AX-1.6 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | accessible DOM buttons follow the Rust-sorted entity list |
+| AX-1.7 | same script, entity inspector | browser | clicking an entity button displays the exact Core record returned by Rust |
+| AX-1.8 | same script, hub inspector | browser | clicking a hub button displays the Rust-provided identifiers and count |
+| AX-1.9 | same script, page lifecycle | browser | the accessible interactions produce no uncaught error |
+| AX-1.10 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
