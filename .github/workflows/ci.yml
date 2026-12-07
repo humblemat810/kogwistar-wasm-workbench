@@ -18,8 +18,8 @@ env:
   # The browser layer consumes the core and the application as sibling
   # checkouts. Both pins are immutable merge commits, so a merge cannot move
   # the gate under its own feet.
-  KOGWISTAR_REVISION: 163b2f4f9644f15ed22164dc69c70a2de96898a6
-  KOGWISTAR_LLM_WIKI_REVISION: ee6fde84e30e6b9c23fe5a6aff5358ef79bdb50e
+  KOGWISTAR_REVISION: 57d73f5faa4cbc62a4de7560847ce116cde2739f
+  KOGWISTAR_LLM_WIKI_REVISION: 1200610a1a71cd2c4151f5aac6e30c230ba13863
 
 jobs:
   browser-readiness:

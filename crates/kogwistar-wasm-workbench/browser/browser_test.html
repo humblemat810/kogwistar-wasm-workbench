@@ -105,6 +105,81 @@ loadBtn.addEventListener("click", async () => {
       syncGapRejected = true;
     }
     window.__SYNC_RESULTS__ = { checkpoint, syncGapRejected };
+    let conversationOperations;
+    try {
+      conversationOperations = JSON.parse(await wasm.conversation_operations_json());
+    } catch (error) {
+      throw new Error(`conversation registry: ${error}`);
+    }
+    let memoryCapture;
+    try {
+      memoryCapture = JSON.parse(await wasm.capture_memory_json(JSON.stringify([{
+      workspace_id: "browser-ws",
+      statement: "browser memory decision",
+      rationale: "shared portable memory crate",
+      kind: "decision",
+      confidence: "verified",
+      }])));
+    } catch (error) {
+      throw new Error(`memory capture: ${error}`);
+    }
+    let memoryRecall;
+    try {
+      memoryRecall = JSON.parse(await wasm.recall_memory_json(
+        "browser-ws",
+        "decision",
+        true,
+        null,
+      ));
+    } catch (error) {
+      throw new Error(`memory recall: ${error}`);
+    }
+    let conversationEffect;
+    try {
+      conversationEffect = JSON.parse(await wasm.execute_conversation_step_json(
+        JSON.stringify({
+        executor_target: "rust-native",
+        operation: "aa_prepare",
+        op_version: "v1",
+        run_id: "runtime-run",
+        workflow_id: "agentic_answering.v2",
+        node_id: "prepare",
+        conversation_id: "conv-1",
+        turn_node_id: null,
+        token_id: "token-1",
+        parent_token_id: null,
+        step_seq: 1,
+        state: {
+          conversation_id: "conv-1",
+          run_id: "run-1",
+          run_step_seq: 2,
+          attempt_seq: 1,
+          iter_idx: 3,
+          max_candidates: 12,
+          materialize_depth: "deep",
+          prev_turn_meta_summary: {
+            prev_node_char_distance_from_last_summary: 90,
+            prev_node_distance_from_last_summary: 4,
+            tail_turn_index: 2,
+          },
+          _rt_graph_scope: {
+            storage_namespace: "ns-a",
+            workspace: "ws-a",
+            graph_space: "conversation",
+          },
+        },
+          runtime_routes: [],
+        }),
+      ));
+    } catch (error) {
+      throw new Error(`conversation execution: ${error}`);
+    }
+    window.__BROWSER_SERVICES__ = {
+      conversationOperations,
+      memoryCapture,
+      memoryRecall,
+      conversationEffect,
+    };
     log("WASM module loaded (kogwistar-wasm-workbench).", "pass");
     loadBtn.disabled = true;
     initDb();

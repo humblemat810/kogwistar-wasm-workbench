@@ -118,6 +118,7 @@ async function run() {
     const errors = []
     page.on('pageerror', (error) => errors.push(String(error)))
     page.on('console', (message) => {
+      console.log(`browser console ${message.type()}: ${message.text()}`)
       if (message.type() === 'error') errors.push(message.text())
     })
 
@@ -163,6 +164,28 @@ async function run() {
       'the browser rejects a sync sequence gap',
       syncResults?.syncGapRejected === true,
       JSON.stringify(syncResults),
+    )
+    const serviceResults = await page.evaluate(() => window.__BROWSER_SERVICES__)
+    check(
+      'the browser exposes the shared conversation operation registry',
+      Array.isArray(serviceResults?.conversationOperations)
+        && serviceResults.conversationOperations.some(([operation, version]) =>
+          operation === 'aa_prepare' && version === 'v1'),
+      JSON.stringify(serviceResults?.conversationOperations),
+    )
+    check(
+      'the browser captures and recalls through the portable memory crate',
+      serviceResults?.memoryCapture?.status === 'captured'
+        && serviceResults?.memoryRecall?.count === 1
+        && serviceResults?.memoryRecall?.verified?.[0]?.statement === 'browser memory decision',
+      JSON.stringify({ capture: serviceResults?.memoryCapture, recall: serviceResults?.memoryRecall }),
+    )
+    check(
+      'the browser executes a shared conversation operation',
+      serviceResults?.conversationEffect?.result?.final_state?.run_id === 'run-1'
+        && serviceResults?.conversationEffect?.graph_mutation_batch_v2?.mutations?.[0]
+          ?.payload?.metadata?.entity_type === 'agent_run',
+      JSON.stringify(serviceResults?.conversationEffect),
     )
 
     check('browser: no page errors', errors.length === 0, errors.join(' | '))

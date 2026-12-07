@@ -632,6 +632,27 @@ The slice is frozen here before implementation.
 crate does not depend on or export the extracted conversation and memory
 crates.
 
+**Eleventh slice result.** 9 of 9 frozen cases pass.
+
+- CM-1.1 through CM-1.3 PASS: the workbench reaches the shared conversation
+  registry, executes a shared conversation operation and uses the extracted
+  memory crate for capture and recall.
+- CM-1.4 PASS: both extracted crates compile in the
+  `wasm32-unknown-unknown` workbench runtime.
+- CM-1.5 through CM-1.7 PASS in real Chromium: the browser exposes the shared
+  operation registry, captures and recalls memory and executes `aa_prepare`
+  through the Core runtime contract.
+- CM-1.8 PASS: the integrated workbench crate has no Clippy findings with
+  warnings denied.
+- CM-1.9 PASS: the existing graph, authority, sync and mutation browser checks
+  remain green.
+- The complete workbench unit batch passes 49 of 49.
+
+The conversation execution exposed one Core browser blocker: native operation
+duration used `std::time::Instant`, which traps in a browser. Core PR #96 now
+uses the native clock on native targets and `web_time::Instant` in the browser,
+preserving native duration telemetry and operation semantics.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

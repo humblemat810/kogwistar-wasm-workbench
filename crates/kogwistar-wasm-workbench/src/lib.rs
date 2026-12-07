@@ -17,6 +17,7 @@ use wasm_bindgen::prelude::*;
 pub mod transport;
 
 pub mod authority;
+pub mod browser_services;
 pub mod data_runtime;
 pub mod generation;
 pub mod search_lane;
@@ -127,6 +128,37 @@ pub async fn confirm_proposal_wasm(proposal_json: String) -> Result<String, JsVa
 pub mod search_dispatch;
 
 pub use telemetry::{configure_otel, flush_otel, otel_status, record_otel_event};
+
+/// Return the shared conversation operation registry as JSON.
+#[wasm_bindgen]
+pub fn conversation_operations_json() -> Result<String, JsValue> {
+    browser_services::conversation_operations_json().map_err(|error| JsValue::from_str(&error))
+}
+
+/// Execute one conversation operation through the shared Core runtime.
+#[wasm_bindgen]
+pub fn execute_conversation_step_json(request_json: String) -> Result<String, JsValue> {
+    browser_services::execute_conversation_step_json(&request_json)
+        .map_err(|error| JsValue::from_str(&error))
+}
+
+/// Capture memory records through the extracted memory crate.
+#[wasm_bindgen]
+pub fn capture_memory_json(payload_json: String) -> Result<String, JsValue> {
+    browser_services::capture_memory_json(&payload_json).map_err(|error| JsValue::from_str(&error))
+}
+
+/// Recall memory records through the extracted memory crate.
+#[wasm_bindgen]
+pub fn recall_memory_json(
+    workspace_id: String,
+    query_text: String,
+    include_inferred: bool,
+    limit: Option<usize>,
+) -> Result<String, JsValue> {
+    browser_services::recall_memory_json(&workspace_id, &query_text, include_inferred, limit)
+        .map_err(|error| JsValue::from_str(&error))
+}
 
 /// Derive a browser child authority from an effect-owner parent authority.
 #[wasm_bindgen]
