@@ -91,7 +91,7 @@ jobs:
         run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked
 
       - name: Run the render model tests
-        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --test render_model --locked
+        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_render_frame
 
       - name: Run the mutation matrix
         run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --test mutation --locked
@@ -110,6 +110,11 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:sse
+
+      - name: Verify the WebGL render frame
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:webgl
 
       - name: Verify the native and browser parity
         env:

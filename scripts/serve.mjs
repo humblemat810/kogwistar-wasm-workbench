@@ -32,12 +32,13 @@ const MIME = {
 
 function resolveAsset(urlPath) {
   if (urlPath === '/' || urlPath === '/browser_test.html') return join(webDir, 'browser_test.html')
+  if (urlPath === '/webgl_test.html') return join(webDir, 'webgl_test.html')
   if (urlPath.startsWith('/pkg/')) return join(webDir, 'pkg', urlPath.slice('/pkg/'.length))
   if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
   return null
 }
 
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   const urlPath = new URL(request.url, 'http://localhost').pathname
   const asset = resolveAsset(urlPath)
   if (!asset) {
@@ -57,6 +58,6 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404).end('not found')
   }
-}).listen(port, '127.0.0.1', () => {
+server.listen(port, '127.0.0.1', () => {
   console.log(`workbench proof page: http://127.0.0.1:${port}/browser_test.html`)
 })

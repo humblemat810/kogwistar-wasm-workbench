@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, "..");
+const webDir = join(repoRoot, "crates/kogwistar-wasm-workbench/browser");
+const pgliteDist = join(repoRoot, "node_modules/@electric-sql/pglite/dist");
+const mime = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".map": "application/json",
+};
+
+function resolveAsset(urlPath) {
+  if (urlPath === "/" || urlPath === "/webgl_test.html") return join(webDir, "webgl_test.html");
+  if (urlPath.startsWith("/pkg/")) return join(webDir, "pkg", urlPath.slice(5));
+  if (urlPath.startsWith("/vendor/pglite/")) return join(pgliteDist, urlPath.slice(15));
+  return null;
+}
+
+async function serve(request, response) {
+  const asset = resolveAsset(new URL(request.url, "http://localhost").pathname);
+  if (!asset) {
+    response.writeHead(404).end("not found");
+    return;
+  }
+  try {
+    await stat(asset);
+    response.writeHead(200, {
+      "Content-Type": mime[extname(asset)] ?? "application/octet-stream",
+      "Cache-Control": "no-store",
+    });
+    response.end(await readFile(asset));
+  } catch {
+    response.writeHead(404).end("not found");
+  }
+}
+
+async function loadPlaywright() {
+  const override = process.env.PLAYWRIGHT_MODULE;
+  const candidates = override ? [override] : [
+    pathToFileURL(resolve(repoRoot, "../kogwistar-llm-wiki/frontend/node_modules/playwright/index.mjs")).href,
+    "playwright",
+  ];
+  for (const candidate of candidates) {
+    try { return await import(candidate); } catch { /* try next */ }
+  }
+  throw new Error("playwright module not found; set PLAYWRIGHT_MODULE");
+}
+
+const failures = [];
+function check(name, condition, detail) {
+  const ok = Boolean(condition);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` -> ${detail}` : ""}`);
+  if (!ok) failures.push(name);
+}
+
+async function main() {
+  const requested = process.argv.includes("--browser")
+    ? process.argv[process.argv.indexOf("--browser") + 1]
+    : "chromium";
+  const playwright = await loadPlaywright();
+  const server = createServer(serve);
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  const url = `http://127.0.0.1:${port}/webgl_test.html`;
+  const browser = await playwright[requested].launch();
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
+    await page.goto(url, { waitUntil: "load" });
+    await page.waitForFunction(() => window.__WEBGL_RESULTS__?.pass === true, null, { timeout: 20000 })
+      .catch(async (error) => {
+        const pageState = await page.evaluate(() => document.body.innerText);
+        throw new Error(`${error.message}\npage state:\n${pageState}`);
+      });
+    const results = await page.evaluate(() => window.__WEBGL_RESULTS__);
+
+    check("WG-1.4: WebGL consumes the Rust frame", results.frames.individual.entities.length === 3, JSON.stringify(results.frames));
+    check("WG-1.5: WebGL draws a non-transparent pixel", results.nonTransparentPixel?.[3] > 0, JSON.stringify(results.nonTransparentPixel));
+    check("WG-1.6: frame metadata is recorded", results.frames.individual.draw_calls === 3 && results.frames.hub.hubs.length > 0, JSON.stringify(results.frames));
+    check("WG-1.7: WebGL renderer is reported", typeof results.renderer === "string" && results.renderer.length > 0, results.renderer);
+    check("WG-1.8: page lifecycle has no errors", errors.length === 0, errors.join(" | "));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  if (failures.length) process.exit(1);
+  console.log("\nWebGL baseline passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

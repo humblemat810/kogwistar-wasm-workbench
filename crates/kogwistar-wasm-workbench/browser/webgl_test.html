@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Kogwistar WebGL render frame proof</title>
+    <style>
+      body { color: #111; font: 14px system-ui, sans-serif; margin: 24px; }
+      canvas { border: 1px solid #444; image-rendering: pixelated; }
+      pre { white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>WebGL render frame</h1>
+      <canvas id="canvas" width="800" height="600"></canvas>
+      <pre id="results">loading…</pre>
+    </main>
+    <script type="module">
+      import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
+
+      const payload = {
+        nodes: [
+          { id: "alpha", label: "Alpha" },
+          { id: "beta", label: "Beta" },
+          { id: "zeta", label: "Zeta" },
+        ],
+        edges: [],
+      };
+      const results = { pass: false, glError: 0 };
+
+      function fail(message) {
+        results.error = String(message);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw message;
+      }
+
+      async function main() {
+        await init();
+        const wasm = wasmModule;
+        const individual = JSON.parse(await wasm.render_frame_json(
+          JSON.stringify(payload), 800, 600, 1,
+        ));
+        const hub = JSON.parse(await wasm.render_frame_json(
+          JSON.stringify(payload), 800, 600, 0.2,
+        ));
+
+        const canvas = document.querySelector("#canvas");
+        const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
+        if (!gl) fail("WebGL2 is unavailable");
+        const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+        results.renderer = debugInfo
+          ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)
+          : gl.getParameter(gl.RENDERER);
+
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const program = gl.createProgram();
+        for (const [type, source] of [
+          [gl.VERTEX_SHADER, `#version 300 es
+in vec2 position;
+uniform vec2 offset;
+void main() { gl_Position = vec4(position + offset, 0.0, 1.0); }`],
+          [gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+out vec4 color;
+void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
+        ]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, source);
+          gl.compileShader(shader);
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            fail(gl.getShaderInfoLog(shader));
+          }
+          gl.attachShader(program, shader);
+        }
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          fail(gl.getProgramInfoLog(program));
+        }
+        gl.useProgram(program);
+        const vertices = new Float32Array([-0.015, -0.015, 0.015, -0.015, 0.0, 0.015]);
+        const vertexArray = gl.createVertexArray();
+        gl.bindVertexArray(vertexArray);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+        const position = gl.getAttribLocation(program, "position");
+        gl.enableVertexAttribArray(position);
+        gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+
+        let drawCalls = 0;
+        for (const entity of individual.entities) {
+          if (!entity.visible) continue;
+          const x = entity.screen_position[0] / canvas.width * 2.0 - 1.0;
+          const y = 1.0 - entity.screen_position[1] / canvas.height * 2.0;
+          const offsetLocation = gl.getUniformLocation(program, "offset");
+          gl.uniform2f(offsetLocation, x, y);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          drawCalls += 1;
+        }
+
+        const first = individual.entities[0];
+        const pixel = new Uint8Array(4);
+        gl.readPixels(
+          Math.round(first.screen_position[0]),
+          Math.round(canvas.height - first.screen_position[1]),
+          1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel,
+        );
+        results.frames = { individual, hub };
+        results.drawCalls = drawCalls;
+        results.nonTransparentPixel = Array.from(pixel);
+        results.glError = gl.getError();
+        results.flags = {
+          entities: individual.entities.length === 3,
+          frameDrawCalls: individual.draw_calls === 3,
+          hubs: hub.hubs.length > 0,
+          drawCalls: drawCalls === 3,
+          pixel: pixel[3] > 0,
+          glError: results.glError === gl.NO_ERROR,
+        };
+        results.pass = Object.values(results.flags).every(Boolean);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+      }
+
+      main().catch((error) => fail(error));
+      window.__WEBGL_RESULTS__ = results;
+    </script>
+  </body>
+</html>

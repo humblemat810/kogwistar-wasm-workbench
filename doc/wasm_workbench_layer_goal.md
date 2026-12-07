@@ -579,6 +579,35 @@ message types, cursor guard and browser export do not exist.
 The sync guard carries transport metadata and a cursor only. It does not
 duplicate Core event, graph, transaction or projection semantics.
 
+# Eleventh slice: the WebGL baseline
+
+The renderer shell owns draw calls, while the Rust render model owns camera,
+level of detail, stable positions, hub aggregation and hyperedge boundaries.
+This slice proves the smallest browser render path without introducing a
+second graph or layout implementation.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| WG-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_render_frame_preserves_sorted_entities` | native | the WASM frame contract preserves sorted entity IDs and screen positions |
+| WG-1.2 | same binary, `render_model::tests::a_render_frame_reports_hub_aggregation` | native | hub-level zoom reports deterministic hubs and LOD state |
+| WG-1.3 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the render frame export compiles for the browser target |
+| WG-1.4 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | a real WebGL2 context consumes the Rust render frame and draws visible entities |
+| WG-1.5 | same script, canvas readback | browser | at least one drawn pixel is non-transparent and no GL error remains |
+| WG-1.6 | same script, frame metadata | browser | the page records the entity count, hub count and draw call count |
+| WG-1.7 | same script, WebGL information | browser | the page reports the WebGL renderer context without claiming WebGPU |
+| WG-1.8 | same script, page lifecycle | browser | the page has no uncaught error |
+
+**Result: 8/8 PASS.** WG-1.1 and WG-1.2 pass in the native test binary.
+WG-1.3 passes after `node scripts/build-wasm.mjs`. WG-1.4 through WG-1.8
+pass in real Chromium through `node scripts/webgl_e2e.mjs --browser chromium`;
+the script reads the canvas and confirms a non-transparent pixel. The browser
+must call the generated JavaScript wrappers (`import init, * as wasmModule`),
+not the raw `WebAssembly.Instance.exports` object.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on

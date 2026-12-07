@@ -11,6 +11,7 @@
 //! model the shell renders, so the shell never computes graph-scale layout on
 //! the main thread and never re-derives Core semantics in TypeScript.
 
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -99,7 +100,7 @@ pub struct RenderEntity {
 }
 
 /// The level of detail an entity is rendered at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum LodLevel {
     /// Every entity is drawn individually.
     Individual,
@@ -336,4 +337,125 @@ pub fn visible_entities<'a>(
     let mut visible: Vec<&RenderEntity> = entities.iter().filter(|entity| entity.visible).collect();
     visible.sort_by(|a, b| a.id.cmp(&b.id));
     visible
+}
+
+#[derive(Debug, Serialize)]
+pub struct RenderFrameEntity {
+    pub id: String,
+    pub label: String,
+    pub is_edge: bool,
+    pub screen_position: [f64; 2],
+    pub visible: bool,
+    pub lod: LodLevel,
+    pub aggregated_count: usize,
+    pub aggregated_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RenderFrameHub {
+    pub cell: [i64; 2],
+    pub center: [f64; 2],
+    pub count: usize,
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RenderFrame {
+    pub viewport: [f64; 2],
+    pub zoom: f64,
+    pub lod: LodLevel,
+    pub entities: Vec<RenderFrameEntity>,
+    pub hubs: Vec<RenderFrameHub>,
+    pub draw_calls: usize,
+}
+
+pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> RenderFrame {
+    let camera = Camera::new(viewport, zoom);
+    let entities = build_render_entities(region_payload);
+    let lod = LodLevel::for_zoom(camera.zoom);
+    let boundary_entities = entities.clone();
+    let (entities, hubs, _) = apply_camera(entities, &camera, &mut |entity| {
+        boundary_entities
+            .iter()
+            .find(|candidate| candidate.id == entity.id)
+            .is_some_and(|candidate| candidate.is_edge && !candidate.visible)
+    });
+    let frame_entities = entities
+        .iter()
+        .map(|entity| RenderFrameEntity {
+            id: entity.id.clone(),
+            label: entity.label.clone(),
+            is_edge: entity.is_edge,
+            screen_position: camera.world_to_screen(entity.position),
+            visible: entity.visible,
+            lod: entity.lod,
+            aggregated_count: entity.aggregated_count,
+            aggregated_ids: entity.aggregated_ids.clone(),
+        })
+        .collect();
+    let frame_hubs: Vec<RenderFrameHub> = hubs
+        .iter()
+        .map(|hub| RenderFrameHub {
+            cell: hub.cell,
+            center: camera.world_to_screen(hub.center),
+            count: hub.count,
+            ids: hub.ids.clone(),
+        })
+        .collect();
+    let draw_calls = entities.iter().filter(|entity| entity.visible).count() + frame_hubs.len();
+    RenderFrame {
+        viewport,
+        zoom,
+        lod,
+        entities: frame_entities,
+        hubs: frame_hubs,
+        draw_calls,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_render_frame_preserves_sorted_entities() {
+        let payload = json!({"nodes": [
+            {"id": "zeta", "label": "Zeta"},
+            {"id": "alpha", "label": "Alpha"},
+            {"id": "beta", "label": "Beta"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let ids: Vec<&str> = frame
+            .entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["alpha", "beta", "zeta"]);
+        for entity in &frame.entities {
+            let expected =
+                Camera::new([800.0, 600.0], 1.0).world_to_screen(stable_position(&entity.id));
+            assert_eq!(entity.screen_position, expected);
+            assert!(entity.visible);
+        }
+        assert_eq!(frame.draw_calls, 3);
+    }
+
+    #[test]
+    fn a_render_frame_reports_hub_aggregation() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        assert_eq!(frame.lod, LodLevel::Hub);
+        assert!(!frame.hubs.is_empty());
+        let hub_count: usize = frame.hubs.iter().map(|hub| hub.count).sum();
+        assert_eq!(hub_count, 3);
+        assert!(frame
+            .entities
+            .iter()
+            .all(|entity| entity.lod == LodLevel::Hub));
+    }
 }

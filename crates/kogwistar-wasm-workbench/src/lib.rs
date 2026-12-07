@@ -24,6 +24,21 @@ pub mod sync;
 
 pub mod render_model;
 
+/// Build a browser render frame without running graph semantics in JavaScript.
+#[wasm_bindgen]
+pub fn render_frame_json(
+    region_json: String,
+    viewport_width: f64,
+    viewport_height: f64,
+    zoom: f64,
+) -> Result<String, JsValue> {
+    let region_payload: serde_json::Value = serde_json::from_str(&region_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid region payload: {error}")))?;
+    let frame =
+        render_model::render_frame(&region_payload, [viewport_width, viewport_height], zoom);
+    serde_json::to_string(&frame).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 pub mod fragment;
 
 pub mod mutation;
