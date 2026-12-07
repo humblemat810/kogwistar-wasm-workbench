@@ -42,6 +42,11 @@ async function handleFragment(message) {
 self.onmessage = async (event) => {
     const message = event.data;
     try {
+        if (message.type === "close") {
+            if (db) await db.close();
+            event.ports[0]?.postMessage({ ok: true });
+            return;
+        }
         if (message.type === "fragment") {
             const response = await handleFragment({
                 ...message,
