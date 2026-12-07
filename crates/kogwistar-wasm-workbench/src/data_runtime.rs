@@ -11,7 +11,7 @@
 //! parity gate runs the same code that the browser runs.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 /// The deterministic key for one region of the graph.
@@ -260,6 +260,107 @@ impl EventWatermark {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefetchPriority {
+    High,
+    Normal,
+    Low,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrefetchRequest {
+    pub key: RegionKey,
+    pub priority: PrefetchPriority,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefetchSlot {
+    pub key: RegionKey,
+    pub priority: PrefetchPriority,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct PrefetchQueue {
+    next_sequence: u64,
+    slots: VecDeque<PrefetchSlot>,
+}
+
+impl PrefetchQueue {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, key: RegionKey, priority: PrefetchPriority) -> bool {
+        if self.slots.iter().any(|slot| slot.key == key) {
+            return false;
+        }
+        let sequence = self.next_sequence;
+        self.next_sequence += 1;
+        self.slots.push_back(PrefetchSlot {
+            key,
+            priority,
+            sequence,
+        });
+        true
+    }
+
+    pub fn cancel(&mut self, key: &RegionKey) -> bool {
+        let before = self.slots.len();
+        self.slots.retain(|slot| slot.key != *key);
+        before != self.slots.len()
+    }
+
+    pub fn take(&mut self) -> Option<PrefetchSlot> {
+        let index = self
+            .slots
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, slot)| (slot.priority, slot.sequence))?
+            .0;
+        self.slots.remove(index)
+    }
+
+    pub fn peek_order(&self) -> Vec<RegionKey> {
+        let mut slots: Vec<&PrefetchSlot> = self.slots.iter().collect();
+        slots.sort_by_key(|slot| (slot.priority, slot.sequence));
+        slots.into_iter().map(|slot| slot.key.clone()).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PrefetchPlan {
+    pub regions: Vec<RegionKey>,
+    pub skipped: Vec<RegionKey>,
+}
+
+pub fn plan_prefetch(requests: &[PrefetchRequest], cached_keys: &[RegionKey]) -> PrefetchPlan {
+    let mut queue = PrefetchQueue::new();
+    let mut skipped = Vec::new();
+    for request in requests {
+        if cached_keys.contains(&request.key) {
+            if !skipped.contains(&request.key) {
+                skipped.push(request.key.clone());
+            }
+        } else {
+            queue.push(request.key.clone(), request.priority);
+        }
+    }
+    PrefetchPlan {
+        regions: queue.peek_order(),
+        skipped,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +371,71 @@ mod tests {
 
     fn region(lower: [f64; 2], upper: [f64; 2], level: u32) -> RegionKey {
         RegionKey::plan(lower, upper, level)
+    }
+
+    #[test]
+    fn a_prefetch_queue_runs_high_priority_before_low() {
+        let mut queue = PrefetchQueue::new();
+        let low = region([10.0, 10.0], [20.0, 20.0], 1);
+        let high = region([30.0, 30.0], [40.0, 40.0], 1);
+        let high_after = region([50.0, 50.0], [60.0, 60.0], 1);
+        queue.push(low.clone(), PrefetchPriority::Low);
+        queue.push(high.clone(), PrefetchPriority::High);
+        queue.push(high_after.clone(), PrefetchPriority::High);
+        assert_eq!(
+            queue.take().map(|slot| slot.key),
+            Some(high),
+            "high priority runs first"
+        );
+        assert_eq!(
+            queue.take().map(|slot| slot.key),
+            Some(high_after),
+            "arrival order is preserved within a priority"
+        );
+        assert_eq!(queue.take().map(|slot| slot.key), Some(low));
+    }
+
+    #[test]
+    fn a_prefetch_queue_deduplicates_and_cancels_one_region() {
+        let mut queue = PrefetchQueue::new();
+        let first = region([0.0, 0.0], [10.0, 10.0], 1);
+        let second = region([20.0, 20.0], [30.0, 30.0], 1);
+        assert!(queue.push(first.clone(), PrefetchPriority::Normal));
+        assert!(!queue.push(first.clone(), PrefetchPriority::High));
+        assert!(queue.push(second.clone(), PrefetchPriority::High));
+        assert!(queue.cancel(&first));
+        assert_eq!(
+            queue.take().map(|slot| slot.key),
+            Some(second),
+            "cancellation removes only the matching slot"
+        );
+        assert!(queue.take().is_none());
+    }
+
+    #[test]
+    fn a_prefetch_plan_skips_cached_regions() {
+        let cached = region([0.0, 0.0], [10.0, 10.0], 1);
+        let low = region([40.0, 40.0], [50.0, 50.0], 1);
+        let high = region([20.0, 20.0], [30.0, 30.0], 1);
+        let plan = plan_prefetch(
+            &[
+                PrefetchRequest {
+                    key: cached.clone(),
+                    priority: PrefetchPriority::High,
+                },
+                PrefetchRequest {
+                    key: low.clone(),
+                    priority: PrefetchPriority::Low,
+                },
+                PrefetchRequest {
+                    key: high.clone(),
+                    priority: PrefetchPriority::Normal,
+                },
+            ],
+            std::slice::from_ref(&cached),
+        );
+        assert_eq!(plan.regions, vec![high, low]);
+        assert_eq!(plan.skipped, vec![cached]);
     }
 
     #[test]

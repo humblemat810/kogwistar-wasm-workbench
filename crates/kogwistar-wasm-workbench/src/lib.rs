@@ -25,6 +25,34 @@ pub mod sync;
 
 pub mod render_model;
 
+/// Select an entity or hub in a Rust-owned render frame.
+#[wasm_bindgen]
+pub fn select_render_frame_json(
+    frame_json: String,
+    screen_x: f64,
+    screen_y: f64,
+    hit_radius: f64,
+) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let selection = render_model::select_render_frame(&frame, screen_x, screen_y, hit_radius);
+    serde_json::to_string(&selection).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Plan prefetch regions with the Rust-owned priority and cache policy.
+#[wasm_bindgen]
+pub fn plan_prefetch_json(
+    request_json: String,
+    cached_keys_json: String,
+) -> Result<String, JsValue> {
+    let requests: Vec<data_runtime::PrefetchRequest> = serde_json::from_str(&request_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid prefetch request: {error}")))?;
+    let cached_keys: Vec<data_runtime::RegionKey> = serde_json::from_str(&cached_keys_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid cached keys: {error}")))?;
+    let plan = data_runtime::plan_prefetch(&requests, &cached_keys);
+    serde_json::to_string(&plan).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Build a browser render frame without running graph semantics in JavaScript.
 #[wasm_bindgen]
 pub fn render_frame_json(

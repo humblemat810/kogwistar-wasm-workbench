@@ -674,6 +674,32 @@ reason has to be recorded.
 | SP-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
 | SP-1.12 | same browser script, page lifecycle | browser | the page has no uncaught error |
 
+**Result: 12/12 PASS.** The baseline compile failed before implementation
+because `Selection`, `PrefetchQueue`, `PrefetchPriority`, `PrefetchRequest`
+and `plan_prefetch` did not exist; this reproduced the frozen gap.
+
+- SP-1.1 through SP-1.4 PASS: `select_render_frame` chooses the nearest
+  visible entity inside the hit radius, resolves an exact tie by the lowest
+  sorted identifier, rejects points outside the radius, and reports a hub by
+  its identifiers and count at hub zoom.
+- SP-1.5 through SP-1.7 PASS: the queue orders `High`, `Normal`, then `Low`,
+  preserves arrival order in one priority, deduplicates one region, cancels
+  only that slot, and the plan skips cached regions.
+- SP-1.8 PASS: `node scripts/build-wasm.mjs` compiles the new Rust exports for
+  `wasm32-unknown-unknown`.
+- SP-1.9 and SP-1.10 PASS in real Chromium: the WebGL page calls
+  `select_render_frame_json` and `plan_prefetch_json` through generated JS
+  wrappers, records both selection kinds, records high-priority-first ordering,
+  and records the cached-region skip. JavaScript does not recompute either
+  semantic.
+- SP-1.11 PASS: Clippy with `--features native --all-targets -D warnings` has
+  no findings.
+- SP-1.12 PASS: Chromium reports no uncaught page error or console error.
+
+Final evidence: the complete workbench lib batch passes 58/58; fmt with
+`--check`, the explicit `wasm32-unknown-unknown` build, and Chromium
+`scripts/webgl_e2e.mjs --browser chromium` pass.
+
 The conversation execution exposed one Core browser blocker: native operation
 duration used `std::time::Instant`, which traps in a browser. Core PR #96 now
 uses the native clock on native targets and `web_time::Instant` in the browser,

@@ -91,6 +91,18 @@ async function main() {
     check("WG-1.6: frame metadata is recorded", results.frames.individual.draw_calls === 3 && results.frames.hub.hubs.length > 0, JSON.stringify(results.frames));
     check("WG-1.7: WebGL renderer is reported", typeof results.renderer === "string" && results.renderer.length > 0, results.renderer);
     check("WG-1.8: page lifecycle has no errors", errors.length === 0, errors.join(" | "));
+    check(
+      "SP-1.9: shell calls Rust selection",
+      results.selection?.entity?.kind === "entity" && results.selection?.hub?.kind === "hub",
+      JSON.stringify(results.selection),
+    );
+    check(
+      "SP-1.10: shell records Rust prefetch plan",
+      results.prefetch?.regions?.[0]?.lower?.[0] === 30
+        && results.prefetch?.regions?.[1]?.lower?.[0] === 10
+        && results.prefetch?.skipped?.length === 1,
+      JSON.stringify(results.prefetch),
+    );
   } finally {
     await browser.close();
     server.close();

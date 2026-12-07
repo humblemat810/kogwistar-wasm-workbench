@@ -11,7 +11,7 @@
 //! model the shell renders, so the shell never computes graph-scale layout on
 //! the main thread and never re-derives Core semantics in TypeScript.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -100,7 +100,7 @@ pub struct RenderEntity {
 }
 
 /// The level of detail an entity is rendered at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum LodLevel {
     /// Every entity is drawn individually.
     Individual,
@@ -339,7 +339,7 @@ pub fn visible_entities<'a>(
     visible
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RenderFrameEntity {
     pub id: String,
     pub label: String,
@@ -351,7 +351,7 @@ pub struct RenderFrameEntity {
     pub aggregated_ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RenderFrameHub {
     pub cell: [i64; 2],
     pub center: [f64; 2],
@@ -359,7 +359,7 @@ pub struct RenderFrameHub {
     pub ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RenderFrame {
     pub viewport: [f64; 2],
     pub zoom: f64,
@@ -367,6 +367,74 @@ pub struct RenderFrame {
     pub entities: Vec<RenderFrameEntity>,
     pub hubs: Vec<RenderFrameHub>,
     pub draw_calls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Selection {
+    Entity {
+        id: String,
+        label: String,
+        distance: f64,
+    },
+    Hub {
+        ids: Vec<String>,
+        count: usize,
+        distance: f64,
+    },
+}
+
+fn squared_distance(from: [f64; 2], to: [f64; 2]) -> f64 {
+    let dx = from[0] - to[0];
+    let dy = from[1] - to[1];
+    dx * dx + dy * dy
+}
+
+pub fn select_render_frame(
+    frame: &RenderFrame,
+    screen_x: f64,
+    screen_y: f64,
+    hit_radius: f64,
+) -> Option<Selection> {
+    if hit_radius < 0.0 {
+        return None;
+    }
+    let point = [screen_x, screen_y];
+    let limit = hit_radius * hit_radius;
+    if let Some((distance_squared, hub)) = frame
+        .hubs
+        .iter()
+        .filter_map(|hub| {
+            let distance_squared = squared_distance(point, hub.center);
+            (distance_squared <= limit).then_some((distance_squared, hub))
+        })
+        .min_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then(left.1.cell.cmp(&right.1.cell))
+        })
+    {
+        return Some(Selection::Hub {
+            ids: hub.ids.clone(),
+            count: hub.count,
+            distance: distance_squared.sqrt(),
+        });
+    }
+
+    frame
+        .entities
+        .iter()
+        .filter(|entity| entity.visible)
+        .filter_map(|entity| {
+            let distance_squared = squared_distance(point, entity.screen_position);
+            (distance_squared <= limit).then_some((distance_squared, entity))
+        })
+        .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.id.cmp(&right.1.id)))
+        .map(|(distance_squared, entity)| Selection::Entity {
+            id: entity.id.clone(),
+            label: entity.label.clone(),
+            distance: distance_squared.sqrt(),
+        })
 }
 
 pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> RenderFrame {
@@ -439,6 +507,83 @@ mod tests {
             assert!(entity.visible);
         }
         assert_eq!(frame.draw_calls, 3);
+    }
+
+    #[test]
+    fn a_selection_returns_the_nearest_visible_entity() {
+        let payload = json!({"nodes": [
+            {"id": "far", "label": "Far"},
+            {"id": "near", "label": "Near"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let near = frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "near")
+            .expect("near entity exists")
+            .screen_position;
+        let selected = select_render_frame(&frame, near[0] + 2.0, near[1] + 1.0, 4.0)
+            .expect("a nearby visible entity is selected");
+        assert_eq!(
+            selected,
+            Selection::Entity {
+                id: String::from("near"),
+                label: String::from("Near"),
+                distance: 5.0_f64.sqrt(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_prefers_the_lowest_identifier_on_a_tie() {
+        let payload = json!({"nodes": [
+            {"id": "b", "label": "B"},
+            {"id": "a", "label": "A"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let first = frame.entities[0].screen_position;
+        let second = frame.entities[1].screen_position;
+        let midpoint = [(first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0];
+        let selected = select_render_frame(&frame, midpoint[0], midpoint[1], 1.0)
+            .expect("an exact tie selects a candidate");
+        assert_eq!(
+            selected,
+            Selection::Entity {
+                id: String::from("a"),
+                label: String::from("A"),
+                distance: squared_distance(midpoint, first).sqrt(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_returns_nothing_outside_the_hit_radius() {
+        let payload = json!({"nodes": [{"id": "alpha", "label": "Alpha"}]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let entity = frame.entities[0].screen_position;
+        assert!(select_render_frame(&frame, entity[0] + 8.0, entity[1], 4.0).is_none());
+        assert!(frame.hubs.is_empty());
+    }
+
+    #[test]
+    fn a_selection_returns_a_hub_at_hub_zoom() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let hub = frame.hubs.first().expect("hub zoom aggregates entities");
+        let selected = select_render_frame(&frame, hub.center[0], hub.center[1], 4.0)
+            .expect("a nearby hub is selected");
+        assert_eq!(
+            selected,
+            Selection::Hub {
+                ids: hub.ids.clone(),
+                count: hub.count,
+                distance: 0.0,
+            }
+        );
     }
 
     #[test]

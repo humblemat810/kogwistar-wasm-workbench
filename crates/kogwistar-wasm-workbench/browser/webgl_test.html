@@ -44,6 +44,30 @@
           JSON.stringify(payload), 800, 600, 0.2,
         ));
 
+        const individualEntity = individual.entities[0];
+        const entitySelection = JSON.parse(await wasm.select_render_frame_json(
+          JSON.stringify(individual),
+          individualEntity.screen_position[0] + 1,
+          individualEntity.screen_position[1],
+          4,
+        ));
+        const hubSelection = JSON.parse(await wasm.select_render_frame_json(
+          JSON.stringify(hub),
+          hub.hubs[0].center[0],
+          hub.hubs[0].center[1],
+          4,
+        ));
+        const prefetchRequests = [
+          { key: { lower: [10, 10], upper: [20, 20], level: 1 }, priority: "low" },
+          { key: { lower: [30, 30], upper: [40, 40], level: 1 }, priority: "high" },
+          { key: { lower: [0, 0], upper: [10, 10], level: 1 }, priority: "high" },
+        ];
+        const cachedKeys = [{ lower: [0, 0], upper: [10, 10], level: 1 }];
+        const prefetch = JSON.parse(await wasm.plan_prefetch_json(
+          JSON.stringify(prefetchRequests),
+          JSON.stringify(cachedKeys),
+        ));
+
         const canvas = document.querySelector("#canvas");
         const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
         if (!gl) fail("WebGL2 is unavailable");
@@ -108,6 +132,8 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel,
         );
         results.frames = { individual, hub };
+        results.selection = { entity: entitySelection, hub: hubSelection };
+        results.prefetch = prefetch;
         results.drawCalls = drawCalls;
         results.nonTransparentPixel = Array.from(pixel);
         results.glError = gl.getError();
@@ -118,6 +144,10 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           drawCalls: drawCalls === 3,
           pixel: pixel[3] > 0,
           glError: results.glError === gl.NO_ERROR,
+          selectionEntity: entitySelection?.kind === "entity",
+          selectionHub: hubSelection?.kind === "hub" && hubSelection.ids.length === 3,
+          prefetchOrder: prefetch.regions?.[0]?.lower?.[0] === 30 && prefetch.regions?.[1]?.lower?.[0] === 10,
+          prefetchSkipsCache: prefetch.skipped?.length === 1,
         };
         results.pass = Object.values(results.flags).every(Boolean);
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
