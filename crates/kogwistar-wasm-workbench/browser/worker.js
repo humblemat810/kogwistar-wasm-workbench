@@ -23,6 +23,7 @@ async function startRuntime(databaseName, seedWorkload = true) {
     wasm = await import("/pkg/kogwistar_wasm_workbench.js");
     await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
     db = new PGlite(`idb://${databaseName}`);
+    await db.ready;
     wasm.bind_database(db);
     // The shared workload creates the graph schema and loads the design
     // fixture, so the fragment routes read real rows.
