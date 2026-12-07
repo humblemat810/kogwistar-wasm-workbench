@@ -850,8 +850,8 @@ it is not a network/backend performance benchmark.
 # Seventeenth slice: PGlite durability and recovery
 
 The browser durability proof reuses the real mutation transaction and Core
-read/vector contracts. A repeated UPSERT intentionally reuses its event id,
-so the projection write must roll back when event append fails. Clean and
+read/vector contracts. A transport adapter rejects only the event append,
+so the preceding projection write must roll back. Clean and
 abrupt Worker restarts then reopen the same IndexedDB database. PostgreSQL
 transaction atomicity is asserted separately from browser-storage durability.
 
@@ -861,10 +861,10 @@ reason has to be recorded.
 
 | # | Selector | Target | Assertion |
 |---|----------|--------|------------|
-| DG-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- mutation::tests::repeated_upserts_reuse_the_event_identity` | native | the rollback fixture really reuses the event identity |
+| DG-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- durability::tests::the_event_failure_adapter_only_rejects_event_appends` | native | the adapter rejects only event append and delegates projection/rollback |
 | DG-1.2 | same binary, `durability::tests::the_report_preserves_records_and_vector_evidence` | native | the report preserves document, metadata, embedding and vector evidence without ranking claims |
 | DG-1.3 | `node scripts/build-wasm.mjs` | browser compile | the mutation and durability exports compile for `wasm32-unknown-unknown` |
-| DG-1.4 | `node scripts/durability_e2e.mjs --browser chromium` | browser | a duplicate event append rolls back the second projection write and does not advance the event sequence |
+| DG-1.4 | `node scripts/durability_e2e.mjs --browser chromium` | browser | an injected event append failure rolls back the second projection write and does not advance the event sequence |
 | DG-1.5 | same script, clean reload | browser | a clean Worker restart reopens the same database and returns the committed node/event/embedding |
 | DG-1.6 | same script, lifecycle filtering | browser | a tombstoned record remains in the projection but is excluded by the active-metadata vector filter |
 | DG-1.7 | same script, abrupt restart | browser | a second committed group survives abrupt Worker termination and reopen |
@@ -872,6 +872,34 @@ reason has to be recorded.
 | DG-1.9 | same script, vector limitation | browser | the report exposes id-ordered fallback evidence without claiming pgvector ranking |
 | DG-1.10 | same script, page lifecycle | browser | the durability proof produces no uncaught error |
 | DG-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 11/11 PASS.** The initial repeated-UPSERT trigger was invalid
+because Core appends are idempotent. The reproduced failure replaced it with
+an explicit query-transport event failure and a new REPLACE event, without
+changing the frozen denominator.
+
+- DG-1.1 and DG-1.2 PASS: the adapter rejects only event-append queries and
+  delegates projection/schema/transaction statements; the report preserves
+  document, metadata, embedding and vector evidence.
+- DG-1.3 PASS: both mutation and durability exports compile for the browser.
+- DG-1.4 PASS: the injected append fails inside the mutation transaction;
+  the original document/revision/embedding remain and the event sequence is 1.
+- DG-1.5 and DG-1.6 PASS: a clean Worker restart reopens the same IndexedDB
+  state, the tombstone remains in the projection, and the active-metadata
+  vector filter excludes it.
+- DG-1.7 and DG-1.8 PASS: a second committed group survives abrupt Worker
+  termination; successful receipts are exactly sequence 1/2/3/4 and rollback
+  adds no event. Browser evidence exposed and fixed a latest+1 receipt bug;
+  native receipt integration now checks exact sequences 1 and 2 and passes.
+- DG-1.9 PASS: PGlite reports `pglite_id_order_fallback` and zero fallback
+  distances; this is not presented as pgvector similarity ranking.
+- DG-1.10 and DG-1.11 PASS: Chromium has no page error and Clippy has no
+  findings. The complete workbench lib batch passes 74/74.
+
+The durability claim is limited to committed records observed after clean
+and abrupt Worker restart in this Chromium run. It is not a guarantee for an
+uncommitted transaction, browser-process crash, OS power loss or storage
+quota failure. SQL atomicity and browser-storage durability remain separate.
 
 # What this goal does not claim
 

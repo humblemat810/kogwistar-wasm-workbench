@@ -121,6 +121,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:data-runtime
 
+      - name: Verify browser durability
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:durability
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright

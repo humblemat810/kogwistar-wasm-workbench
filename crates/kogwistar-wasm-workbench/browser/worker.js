@@ -59,7 +59,7 @@ async function handleMessage(event) {
             if (db) await db.close();
             db = null;
             runtime = null;
-            responseTarget(event, message)?.postMessage({ ok: true });
+            responseTarget(event, message)?.postMessage({ ok: true, id: message.id });
             if (typeof SharedWorkerGlobalScope === "undefined") {
                 setTimeout(() => self.close(), 0);
             }
@@ -82,6 +82,33 @@ async function handleMessage(event) {
             const runtime = await ensureWasm();
             const response = JSON.parse(await runtime.data_runtime_command_json(
                 JSON.stringify(message.command),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "mutation-apply") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.apply_mutation_wasm(
+                message.schema,
+                JSON.stringify(message.payload),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "durability-read") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.read_durability_wasm(
+                message.schema,
+                JSON.stringify(message.entityIds),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "mutation-apply-event-failure") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.apply_mutation_event_failure_wasm(
+                message.schema,
+                JSON.stringify(message.payload),
             ));
             responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
             return;

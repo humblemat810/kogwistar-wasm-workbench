@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>PGlite durability proof</title></head>
+  <body><pre id="results">loading</pre>
+    <script type="module">
+      const databaseName = `kogwistar-durability-${crypto.randomUUID()}`;
+      const schema = "durability_proof";
+      const results = { pass: false, databaseName };
+      window.__DURABILITY_RESULTS__ = results;
+      function connect() {
+        const worker = new Worker("/worker.js", { type: "module" });
+        const pending = new Map();
+        let nextId = 0;
+        worker.onmessage = (event) => {
+          const request = pending.get(event.data.id);
+          if (!request) return;
+          pending.delete(event.data.id);
+          if (event.data.ok) request.resolve(event.data.response);
+          else request.reject(new Error(event.data.error));
+        };
+        worker.onerror = (event) => {
+          const error = new Error(event.message || "Worker failed");
+          for (const request of pending.values()) request.reject(error);
+          pending.clear();
+        };
+        return {
+          worker,
+          send(message) {
+            const id = ++nextId;
+            return new Promise((resolve, reject) => {
+              pending.set(id, { resolve, reject });
+              worker.postMessage({ ...message, id, databaseName });
+            });
+          },
+        };
+      }
+      const apply = (rpc, payload) => rpc.send({ type: "mutation-apply", schema, payload });
+      const applyWithEventFailure = (rpc, payload) => rpc.send({ type: "mutation-apply-event-failure", schema, payload });
+      const read = (rpc, entityIds) => rpc.send({ type: "durability-read", schema, entityIds });
+      function mutation(id, revision, label, lifecycle = "active", op = "UPSERT", embedding = [1, 0, 0]) {
+        return {
+          op,
+          entity_kind: "node",
+          entity_id: id,
+          entity_revision: revision,
+          document: { label },
+          metadata: { lifecycle_status: lifecycle, entity_revision: revision, provenance: { source: "browser-durability" } },
+          embedding,
+          authority: {
+            schema_version: 1,
+            delegated_by: "durability-principal",
+            effective_capabilities: ["workflow.run.write"],
+          },
+        };
+      }
+      async function main() {
+        const ids = ["durable-node", "durable-candidate", "durable-second"];
+        const first = connect();
+        results.firstReceipt = await apply(first, mutation("durable-node", 1, "Original"));
+        try {
+          await applyWithEventFailure(first, mutation("durable-node", 2, "Rolled back", "active", "REPLACE", [0, 1, 0]));
+          throw new Error("injected event append unexpectedly succeeded");
+        } catch (error) {
+          results.rollbackError = String(error);
+        }
+        results.rollbackReport = await read(first, ["durable-node"]);
+        results.candidateReceipt = await apply(first, mutation("durable-candidate", 1, "Candidate"));
+        results.tombstoneReceipt = await apply(first, mutation("durable-candidate", 2, "Tombstoned", "tombstoned", "TOMBSTONE"));
+        await first.send({ type: "close" });
+        first.worker.terminate();
+        results.cleanClosed = true;
+        const second = connect();
+        results.reloadReport = await read(second, ids);
+        results.secondReceipt = await apply(second, mutation("durable-second", 1, "Second", "active", "UPSERT", [0, 0, 1]));
+        second.worker.terminate();
+        results.abruptTerminated = true;
+        const third = connect();
+        results.finalReport = await read(third, ids);
+        third.worker.terminate();
+        results.pass = true;
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+      }
+      main().catch((error) => {
+        results.error = String(error && error.stack ? error.stack : error);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw error;
+      });
+    </script>
+  </body>
+</html>

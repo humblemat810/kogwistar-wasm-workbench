@@ -19,6 +19,58 @@ pub mod transport;
 pub mod authority;
 pub mod browser_services;
 pub mod data_runtime;
+pub mod durability;
+
+/// Apply a mutation through the same transaction used by proposal confirmation.
+#[wasm_bindgen]
+pub async fn apply_mutation_wasm(schema: String, payload_json: String) -> Result<String, JsValue> {
+    let payload: Value = serde_json::from_str(&payload_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid mutation payload: {error}")))?;
+    let request =
+        mutation::parse_mutation_request(&payload).map_err(|error| JsValue::from_str(&error))?;
+    let result = mutation::apply_mutation(&schema, transport::PgliteWasmTransport::new(), &request)
+        .await
+        .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&result).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Inject an event-append failure to prove the mutation transaction rolls back.
+#[wasm_bindgen]
+pub async fn apply_mutation_event_failure_wasm(
+    schema: String,
+    payload_json: String,
+) -> Result<String, JsValue> {
+    let payload: Value = serde_json::from_str(&payload_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid mutation payload: {error}")))?;
+    let request =
+        mutation::parse_mutation_request(&payload).map_err(|error| JsValue::from_str(&error))?;
+    let result = durability::apply_mutation_with_event_failure(
+        &schema,
+        transport::PgliteWasmTransport::new(),
+        &request,
+    )
+    .await
+    .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&result).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Read durable mutation, event and active-vector evidence through Core.
+#[wasm_bindgen]
+pub async fn read_durability_wasm(
+    schema: String,
+    entity_ids_json: String,
+) -> Result<String, JsValue> {
+    let entity_ids: Vec<String> = serde_json::from_str(&entity_ids_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid entity ids: {error}")))?;
+    let report = durability::read_durability_report(
+        &schema,
+        transport::PgliteWasmTransport::new(),
+        entity_ids,
+    )
+    .await
+    .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
+}
 pub mod generation;
 pub mod search_lane;
 pub mod sync;
