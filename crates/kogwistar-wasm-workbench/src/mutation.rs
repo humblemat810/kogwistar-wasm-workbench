@@ -50,8 +50,6 @@ pub struct MutationRequest {
     pub embedding: Option<Vec<f32>>,
     /// The delegated authority that authorizes the mutation.
     pub authority: DelegationAuthorityV1,
-    /// The agent principal that authored the mutation.
-    pub principal_id: String,
     /// The entity revision the mutation was built against. The mutation is
     /// rejected if the current revision is not less than this value.
     pub entity_revision: i64,
@@ -101,11 +99,6 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
             serde_json::from_value(value)
                 .map_err(|error| format!("the mutation authority is invalid: {error}"))
         })?;
-    let principal_id = payload
-        .get("principal_id")
-        .and_then(Value::as_str)
-        .unwrap_or("workbench")
-        .to_owned();
     let entity_revision = payload
         .get("entity_revision")
         .and_then(Value::as_i64)
@@ -118,7 +111,6 @@ pub fn parse_mutation_request(payload: &Value) -> Result<MutationRequest, String
         metadata,
         embedding,
         authority,
-        principal_id,
         entity_revision,
     })
 }
@@ -261,7 +253,6 @@ pub async fn apply_mutation<T: PgliteTransport>(
         "event_seq": final_seq,
         "principal_id": request.authority.delegated_by,
         "entity_revision": entity_revision,
-        "principal_id": request.principal_id,
         "namespace": namespace,
         "status": "applied",
     }))
