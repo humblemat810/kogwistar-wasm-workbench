@@ -183,6 +183,26 @@ pub fn dense_fixture_json() -> Result<String, JsValue> {
         .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+/// Return a deterministic dense workload with an explicit shape.
+#[wasm_bindgen]
+pub fn dense_fixture_with_shape_json(
+    node_count: u32,
+    edges_per_node: u32,
+    hyperedge_participants: u32,
+) -> Result<String, JsValue> {
+    if node_count < 3 {
+        return Err(JsValue::from_str(
+            "a dense fixture needs at least three nodes",
+        ));
+    }
+    serde_json::to_string(&render_model::dense_region_payload_with_shape(
+        node_count as usize,
+        edges_per_node as usize,
+        hyperedge_participants as usize,
+    ))
+    .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Apply the deterministic local collision layout in Rust.
 #[wasm_bindgen]
 pub fn local_layout_json(frame_json: String, min_separation: f64) -> Result<String, JsValue> {
