@@ -13,6 +13,14 @@
     <main>
       <h1>WebGL render frame</h1>
       <canvas id="canvas" width="800" height="600"></canvas>
+      <section aria-label="Accessible graph">
+        <h2>Accessible entities</h2>
+        <ul id="accessible-entities"></ul>
+        <h2>Accessible hubs</h2>
+        <ul id="accessible-hubs"></ul>
+        <h2>Inspector</h2>
+        <pre id="inspector" aria-live="polite">nothing selected</pre>
+      </section>
       <pre id="results">loading…</pre>
     </main>
     <script type="module">
@@ -20,7 +28,7 @@
 
       const payload = {
         nodes: [
-          { id: "alpha", label: "Alpha" },
+          { id: "alpha", label: "Alpha", provenance: { source: "browser-fixture" }, acl: ["reader"] },
           { id: "beta", label: "Beta" },
           { id: "zeta", label: "Zeta" },
         ],
@@ -43,6 +51,92 @@
         const hub = JSON.parse(await wasm.render_frame_json(
           JSON.stringify(payload), 800, 600, 0.2,
         ));
+
+        const individualAccessible = JSON.parse(await wasm.accessible_render_frame_json(JSON.stringify(individual)));
+        const hubAccessible = JSON.parse(await wasm.accessible_render_frame_json(JSON.stringify(hub)));
+        results.accessible = {
+          entityIds: individualAccessible.entities.map((entity) => entity.id),
+          hubCells: hubAccessible.hubs.map((hub) => hub.cell),
+        };
+        results.inspection = {};
+        const inspector = document.querySelector("#inspector");
+        for (const entity of individualAccessible.entities) {
+          const item = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.entityId = entity.id;
+          button.textContent = `${entity.label} (${entity.id})`;
+          button.addEventListener("click", async () => {
+            try {
+              const inspection = JSON.parse(await wasm.inspect_render_frame_json(
+                JSON.stringify(individual),
+                JSON.stringify({ entity: entity.id }),
+              ));
+              results.inspection.entity = inspection;
+              inspector.textContent = JSON.stringify(inspection, null, 2);
+            } catch (error) {
+              fail(error);
+            }
+          });
+          item.append(button);
+          document.querySelector("#accessible-entities").append(item);
+        }
+        for (const hubEntry of hubAccessible.hubs) {
+          const item = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.hubCell = JSON.stringify(hubEntry.cell);
+          button.textContent = `Hub ${hubEntry.cell.join(",")} (${hubEntry.count})`;
+          button.addEventListener("click", async () => {
+            try {
+              const inspection = JSON.parse(await wasm.inspect_render_frame_json(
+                JSON.stringify(hub),
+                JSON.stringify({ hub: hubEntry.cell }),
+              ));
+              results.inspection.hub = inspection;
+              inspector.textContent = JSON.stringify(inspection, null, 2);
+            } catch (error) {
+              fail(error);
+            }
+          });
+          item.append(button);
+          document.querySelector("#accessible-hubs").append(item);
+        }
+
+        const individualEntity = individual.entities[0];
+        const entitySelection = JSON.parse(await wasm.select_render_frame_json(
+          JSON.stringify(individual),
+          individualEntity.screen_position[0] + 1,
+          individualEntity.screen_position[1],
+          4,
+        ));
+        const hubSelection = JSON.parse(await wasm.select_render_frame_json(
+          JSON.stringify(hub),
+          hub.hubs[0].center[0],
+          hub.hubs[0].center[1],
+          4,
+        ));
+        const prefetchRequests = [
+          { key: { lower: [10, 10], upper: [20, 20], level: 1 }, priority: "low" },
+          { key: { lower: [30, 30], upper: [40, 40], level: 1 }, priority: "high" },
+          { key: { lower: [0, 0], upper: [10, 10], level: 1 }, priority: "high" },
+        ];
+        const cachedKeys = [{ lower: [0, 0], upper: [10, 10], level: 1 }];
+        const prefetch = JSON.parse(await wasm.plan_prefetch_json(
+          JSON.stringify(prefetchRequests),
+          JSON.stringify(cachedKeys),
+        ));
+
+        const layoutWorker = new Worker("/webgl_layout_worker.js", { type: "module" });
+        const workerResult = await new Promise((resolve, reject) => {
+          layoutWorker.onmessage = (event) => resolve(event.data);
+          layoutWorker.onerror = (event) => reject(new Error(event.message));
+          layoutWorker.postMessage({ run: "dense-layout" });
+        });
+        layoutWorker.terminate();
+        if (workerResult.error) fail(workerResult.error);
+        const profile = workerResult.profile;
+        const dense = workerResult.dense;
 
         const canvas = document.querySelector("#canvas");
         const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
@@ -89,6 +183,7 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
         gl.enableVertexAttribArray(position);
         gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
 
+        const drawStarted = performance.now();
         let drawCalls = 0;
         for (const entity of individual.entities) {
           if (!entity.visible) continue;
@@ -99,6 +194,7 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           gl.drawArrays(gl.TRIANGLES, 0, 3);
           drawCalls += 1;
         }
+        profile.drawMs = performance.now() - drawStarted;
 
         const first = individual.entities[0];
         const pixel = new Uint8Array(4);
@@ -108,6 +204,11 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel,
         );
         results.frames = { individual, hub };
+        results.selection = { entity: entitySelection, hub: hubSelection };
+        results.prefetch = prefetch;
+        results.dense = { ...dense, worker: workerResult.worker };
+        profile.renderer = results.renderer;
+        results.profile = profile;
         results.drawCalls = drawCalls;
         results.nonTransparentPixel = Array.from(pixel);
         results.glError = gl.getError();
@@ -118,6 +219,19 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           drawCalls: drawCalls === 3,
           pixel: pixel[3] > 0,
           glError: results.glError === gl.NO_ERROR,
+          selectionEntity: entitySelection?.kind === "entity",
+          selectionHub: hubSelection?.kind === "hub" && hubSelection.ids.length === 3,
+          prefetchOrder: prefetch.regions?.[0]?.lower?.[0] === 30 && prefetch.regions?.[1]?.lower?.[0] === 10,
+          prefetchSkipsCache: prefetch.skipped?.length === 1,
+          denseFixture: dense.nodeCount === 128 && dense.edgeCount === 1025,
+          denseLayout: workerResult.worker === true && dense.remainingCollisions === 0,
+          profileDimensions: profile.population === 1153
+            && profile.visibleEntities === 1153
+            && profile.payloadBytes > 0
+            && ["fixtureMs", "frameMs", "layoutMs", "drawMs"].every((key) => Number.isFinite(profile[key]))
+            && typeof profile.renderer === "string",
+          accessibleLists: results.accessible.entityIds.join(",") === "alpha,beta,zeta"
+            && results.accessible.hubCells.length === 1,
         };
         results.pass = Object.values(results.flags).every(Boolean);
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);

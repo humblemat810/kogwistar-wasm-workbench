@@ -19,9 +19,16 @@ function ensureRuntime(databaseName, seedWorkload = true) {
     return runtime;
 }
 
+async function ensureWasm() {
+    if (!wasm) {
+        wasm = await import("/pkg/kogwistar_wasm_workbench.js");
+        await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
+    }
+    return wasm;
+}
+
 async function startRuntime(databaseName, seedWorkload = true) {
-    wasm = await import("/pkg/kogwistar_wasm_workbench.js");
-    await wasm.default("/pkg/kogwistar_wasm_workbench_bg.wasm");
+    await ensureWasm();
     db = await PGlite.create(`idb://${databaseName}`);
     wasm.bind_database(db);
     // The shared workload creates the graph schema and loads the design
@@ -52,7 +59,7 @@ async function handleMessage(event) {
             if (db) await db.close();
             db = null;
             runtime = null;
-            responseTarget(event, message)?.postMessage({ ok: true });
+            responseTarget(event, message)?.postMessage({ ok: true, id: message.id });
             if (typeof SharedWorkerGlobalScope === "undefined") {
                 setTimeout(() => self.close(), 0);
             }
@@ -71,6 +78,41 @@ async function handleMessage(event) {
             responseTarget(event, message)?.postMessage({ ok: true });
             return;
         }
+        if (message.type === "data-runtime") {
+            const runtime = await ensureWasm();
+            const response = JSON.parse(await runtime.data_runtime_command_json(
+                JSON.stringify(message.command),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "mutation-apply") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.apply_mutation_wasm(
+                message.schema,
+                JSON.stringify(message.payload),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "durability-read") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.read_durability_wasm(
+                message.schema,
+                JSON.stringify(message.entityIds),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
+        if (message.type === "mutation-apply-event-failure") {
+            const runtime = await ensureRuntime(message.databaseName, false);
+            const response = JSON.parse(await runtime.apply_mutation_event_failure_wasm(
+                message.schema,
+                JSON.stringify(message.payload),
+            ));
+            responseTarget(event, message)?.postMessage({ ok: true, response, id: message.id });
+            return;
+        }
         responseTarget(event, message)?.postMessage({
             ok: false,
             error: `unknown message: ${message.type}`,
@@ -79,6 +121,7 @@ async function handleMessage(event) {
         responseTarget(event, message)?.postMessage({
             ok: false,
             error: String(error && error.stack ? error.stack : error),
+            id: message.id,
         });
     }
 }

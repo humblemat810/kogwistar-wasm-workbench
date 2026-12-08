@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Page durability proof</title></head>
+  <body><pre id="results">loading</pre>
+    <script type="module">
+      const params = new URLSearchParams(location.search);
+      const databaseName = params.get("db");
+      const mode = params.get("mode") ?? "commit";
+      const schema = "page_durability_proof";
+      const results = { pass: false, databaseName, mode };
+      window.__PAGE_DURABILITY_RESULTS__ = results;
+      const worker = new Worker("/worker.js", { type: "module" });
+      const pending = new Map();
+      let nextId = 0;
+      worker.onmessage = (event) => {
+        const request = pending.get(event.data.id);
+        if (!request) return;
+        pending.delete(event.data.id);
+        if (event.data.ok) request.resolve(event.data.response);
+        else request.reject(new Error(event.data.error));
+      };
+      worker.onerror = (event) => {
+        const error = new Error(event.message || "Worker failed");
+        for (const request of pending.values()) request.reject(error);
+        pending.clear();
+      };
+      function send(message) {
+        const id = ++nextId;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          worker.postMessage({ ...message, id, databaseName });
+        });
+      }
+      function mutation(id, embedding) {
+        return {
+          op: "UPSERT",
+          entity_kind: "node",
+          entity_id: id,
+          entity_revision: 1,
+          document: { label: id },
+          metadata: { lifecycle_status: "active", entity_revision: 1, provenance: { source: "page-durability" } },
+          embedding,
+          authority: {
+            schema_version: 1,
+            delegated_by: "page-durability-principal",
+            effective_capabilities: ["workflow.run.write"],
+          },
+        };
+      }
+      const read = () => send({
+        type: "durability-read",
+        schema,
+        entityIds: ["page-node", "page-second"],
+      });
+      async function main() {
+        if (mode === "commit") {
+          results.receipt = await send({
+            type: "mutation-apply",
+            schema,
+            payload: mutation("page-node", [1, 0, 0]),
+          });
+          await send({ type: "close" });
+          results.cleanClosed = true;
+        } else if (mode === "commit-second") {
+          results.receipt = await send({
+            type: "mutation-apply",
+            schema,
+            payload: mutation("page-second", [0, 0, 1]),
+          });
+        } else {
+          results.report = await read();
+          await send({ type: "close" });
+          results.readClosed = true;
+        }
+        results.pass = true;
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+      }
+      main().catch((error) => {
+        results.error = String(error && error.stack ? error.stack : error);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw error;
+      });
+    </script>
+  </body>
+</html>

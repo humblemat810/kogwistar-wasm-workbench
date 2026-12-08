@@ -11,7 +11,7 @@
 //! model the shell renders, so the shell never computes graph-scale layout on
 //! the main thread and never re-derives Core semantics in TypeScript.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -100,7 +100,7 @@ pub struct RenderEntity {
 }
 
 /// The level of detail an entity is rendered at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum LodLevel {
     /// Every entity is drawn individually.
     Individual,
@@ -339,11 +339,13 @@ pub fn visible_entities<'a>(
     visible
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrameEntity {
     pub id: String,
     pub label: String,
     pub is_edge: bool,
+    #[serde(default)]
+    pub record: Value,
     pub screen_position: [f64; 2],
     pub visible: bool,
     pub lod: LodLevel,
@@ -351,7 +353,7 @@ pub struct RenderFrameEntity {
     pub aggregated_ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrameHub {
     pub cell: [i64; 2],
     pub center: [f64; 2],
@@ -359,7 +361,7 @@ pub struct RenderFrameHub {
     pub ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrame {
     pub viewport: [f64; 2],
     pub zoom: f64,
@@ -367,6 +369,300 @@ pub struct RenderFrame {
     pub entities: Vec<RenderFrameEntity>,
     pub hubs: Vec<RenderFrameHub>,
     pub draw_calls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleEntity {
+    pub id: String,
+    pub label: String,
+    pub is_edge: bool,
+    pub lod: LodLevel,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleHub {
+    pub cell: [i64; 2],
+    pub count: usize,
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessibleList {
+    pub entities: Vec<AccessibleEntity>,
+    pub hubs: Vec<AccessibleHub>,
+}
+
+pub fn accessible_render_frame(frame: &RenderFrame) -> AccessibleList {
+    let mut entities: Vec<&RenderFrameEntity> = if frame.lod == LodLevel::Hub {
+        Vec::new()
+    } else {
+        frame
+            .entities
+            .iter()
+            .filter(|entity| entity.visible)
+            .collect()
+    };
+    entities.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut hubs = frame.hubs.clone();
+    hubs.sort_by_key(|hub| hub.cell);
+    AccessibleList {
+        entities: entities
+            .into_iter()
+            .map(|entity| AccessibleEntity {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                is_edge: entity.is_edge,
+                lod: entity.lod,
+            })
+            .collect(),
+        hubs: hubs
+            .into_iter()
+            .map(|hub| AccessibleHub {
+                cell: hub.cell,
+                count: hub.count,
+                ids: hub.ids,
+            })
+            .collect(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectionTarget {
+    Entity(String),
+    Hub([i64; 2]),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Inspection {
+    Entity {
+        id: String,
+        label: String,
+        is_edge: bool,
+        record: Value,
+    },
+    Hub {
+        cell: [i64; 2],
+        count: usize,
+        ids: Vec<String>,
+    },
+}
+
+pub fn inspect_render_frame(frame: &RenderFrame, target: &InspectionTarget) -> Option<Inspection> {
+    match target {
+        InspectionTarget::Entity(id) if frame.lod != LodLevel::Hub => frame
+            .entities
+            .iter()
+            .find(|entity| entity.visible && entity.id == *id)
+            .map(|entity| Inspection::Entity {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                is_edge: entity.is_edge,
+                record: entity.record.clone(),
+            }),
+        InspectionTarget::Entity(_) => None,
+        InspectionTarget::Hub(cell) => {
+            frame
+                .hubs
+                .iter()
+                .find(|hub| hub.cell == *cell)
+                .map(|hub| Inspection::Hub {
+                    cell: hub.cell,
+                    count: hub.count,
+                    ids: hub.ids.clone(),
+                })
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Selection {
+    Entity {
+        id: String,
+        label: String,
+        distance: f64,
+    },
+    Hub {
+        ids: Vec<String>,
+        count: usize,
+        distance: f64,
+    },
+}
+
+fn squared_distance(from: [f64; 2], to: [f64; 2]) -> f64 {
+    let dx = from[0] - to[0];
+    let dy = from[1] - to[1];
+    dx * dx + dy * dy
+}
+
+pub fn select_render_frame(
+    frame: &RenderFrame,
+    screen_x: f64,
+    screen_y: f64,
+    hit_radius: f64,
+) -> Option<Selection> {
+    if hit_radius < 0.0 {
+        return None;
+    }
+    let point = [screen_x, screen_y];
+    let limit = hit_radius * hit_radius;
+    if let Some((distance_squared, hub)) = frame
+        .hubs
+        .iter()
+        .filter_map(|hub| {
+            let distance_squared = squared_distance(point, hub.center);
+            (distance_squared <= limit).then_some((distance_squared, hub))
+        })
+        .min_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then(left.1.cell.cmp(&right.1.cell))
+        })
+    {
+        return Some(Selection::Hub {
+            ids: hub.ids.clone(),
+            count: hub.count,
+            distance: distance_squared.sqrt(),
+        });
+    }
+
+    frame
+        .entities
+        .iter()
+        .filter(|entity| entity.visible)
+        .filter_map(|entity| {
+            let distance_squared = squared_distance(point, entity.screen_position);
+            (distance_squared <= limit).then_some((distance_squared, entity))
+        })
+        .min_by(|left, right| left.0.total_cmp(&right.0).then(left.1.id.cmp(&right.1.id)))
+        .map(|(distance_squared, entity)| Selection::Entity {
+            id: entity.id.clone(),
+            label: entity.label.clone(),
+            distance: distance_squared.sqrt(),
+        })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalLayout {
+    pub frame: RenderFrame,
+    pub collision_groups: usize,
+    pub moved_entities: usize,
+    pub remaining_collisions: Option<usize>,
+}
+
+fn count_remaining_collisions(frame: &RenderFrame, min_separation: f64) -> usize {
+    let mut grid = BTreeMap::<[i64; 2], Vec<[f64; 2]>>::new();
+    let mut collisions = 0;
+    let limit = min_separation * min_separation;
+    for entity in frame.entities.iter().filter(|entity| entity.visible) {
+        let position = entity.screen_position;
+        let cell = [
+            (position[0] / min_separation).floor() as i64,
+            (position[1] / min_separation).floor() as i64,
+        ];
+        for x in (cell[0] - 1)..=(cell[0] + 1) {
+            for y in (cell[1] - 1)..=(cell[1] + 1) {
+                if let Some(others) = grid.get(&[x, y]) {
+                    collisions += others
+                        .iter()
+                        .filter(|other| squared_distance(position, **other) < limit)
+                        .count();
+                }
+            }
+        }
+        grid.entry(cell).or_default().push(position);
+    }
+    collisions
+}
+
+pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
+    let mut layout = frame.clone();
+    if !min_separation.is_finite() || min_separation <= 0.0 {
+        return LocalLayout {
+            frame: layout,
+            collision_groups: 0,
+            moved_entities: 0,
+            remaining_collisions: None,
+        };
+    }
+    let mut groups = BTreeMap::<[i64; 2], Vec<usize>>::new();
+    for (index, entity) in frame.entities.iter().enumerate() {
+        if entity.visible {
+            let cell = [
+                (entity.screen_position[0] / min_separation).floor() as i64,
+                (entity.screen_position[1] / min_separation).floor() as i64,
+            ];
+            groups.entry(cell).or_default().push(index);
+        }
+    }
+    let mut collision_groups = 0;
+    let mut moved_entities = 0;
+    for (_, mut indices) in groups {
+        if indices.len() < 2 {
+            continue;
+        }
+        indices.sort_by(|left, right| frame.entities[*left].id.cmp(&frame.entities[*right].id));
+        collision_groups += 1;
+        moved_entities += indices.len();
+        let count = indices.len();
+        let center = indices.iter().fold([0.0, 0.0], |mut center, index| {
+            let position = frame.entities[*index].screen_position;
+            center[0] += position[0] / count as f64;
+            center[1] += position[1] / count as f64;
+            center
+        });
+        let columns = (count as f64).sqrt().ceil() as usize;
+        let rows = count.div_ceil(columns);
+        for (rank, index) in indices.into_iter().enumerate() {
+            let column = rank % columns;
+            let row = rank / columns;
+            layout.entities[index].screen_position = [
+                center[0] + (column as f64 - (columns - 1) as f64 / 2.0) * min_separation,
+                center[1] + (row as f64 - (rows - 1) as f64 / 2.0) * min_separation,
+            ];
+        }
+    }
+    let remaining_collisions = count_remaining_collisions(&layout, min_separation);
+    LocalLayout {
+        frame: layout,
+        collision_groups,
+        moved_entities,
+        remaining_collisions: Some(remaining_collisions),
+    }
+}
+
+pub fn dense_region_payload() -> Value {
+    const NODE_COUNT: usize = 128;
+    const EDGES_PER_NODE: usize = 8;
+    let nodes: Vec<Value> = (0..NODE_COUNT)
+        .map(|index| {
+            let id = format!("node-{index:04}");
+            serde_json::json!({"id": id, "label": id})
+        })
+        .collect();
+    let mut edges = Vec::with_capacity(NODE_COUNT * EDGES_PER_NODE + 1);
+    for source in 0..NODE_COUNT {
+        for offset in 1..=EDGES_PER_NODE {
+            let target = (source + offset) % NODE_COUNT;
+            let source_id = format!("node-{source:04}");
+            let target_id = format!("node-{target:04}");
+            edges.push(serde_json::json!({
+                "id": format!("edge-{source:04}-{offset:02}"),
+                "label": format!("{source_id} to {target_id}"),
+                "source_ids": [source_id],
+                "target_ids": [target_id],
+            }));
+        }
+    }
+    edges.push(serde_json::json!({
+        "id": "hyperedge-hub",
+        "label": "Hyperedge hub",
+        "source_ids": ["node-0000", "node-0001"],
+        "target_ids": ["node-0002", "node-0003", "node-0004"],
+    }));
+    serde_json::json!({"nodes": nodes, "edges": edges})
 }
 
 pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> RenderFrame {
@@ -386,6 +682,7 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
             id: entity.id.clone(),
             label: entity.label.clone(),
             is_edge: entity.is_edge,
+            record: entity.record.clone(),
             screen_position: camera.world_to_screen(entity.position),
             visible: entity.visible,
             lod: entity.lod,
@@ -442,6 +739,83 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_returns_the_nearest_visible_entity() {
+        let payload = json!({"nodes": [
+            {"id": "far", "label": "Far"},
+            {"id": "near", "label": "Near"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let near = frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "near")
+            .expect("near entity exists")
+            .screen_position;
+        let selected = select_render_frame(&frame, near[0] + 2.0, near[1] + 1.0, 4.0)
+            .expect("a nearby visible entity is selected");
+        assert_eq!(
+            selected,
+            Selection::Entity {
+                id: String::from("near"),
+                label: String::from("Near"),
+                distance: 5.0_f64.sqrt(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_prefers_the_lowest_identifier_on_a_tie() {
+        let payload = json!({"nodes": [
+            {"id": "b", "label": "B"},
+            {"id": "a", "label": "A"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let first = frame.entities[0].screen_position;
+        let second = frame.entities[1].screen_position;
+        let midpoint = [(first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0];
+        let selected = select_render_frame(&frame, midpoint[0], midpoint[1], 1.0)
+            .expect("an exact tie selects a candidate");
+        assert_eq!(
+            selected,
+            Selection::Entity {
+                id: String::from("a"),
+                label: String::from("A"),
+                distance: squared_distance(midpoint, first).sqrt(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_selection_returns_nothing_outside_the_hit_radius() {
+        let payload = json!({"nodes": [{"id": "alpha", "label": "Alpha"}]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let entity = frame.entities[0].screen_position;
+        assert!(select_render_frame(&frame, entity[0] + 8.0, entity[1], 4.0).is_none());
+        assert!(frame.hubs.is_empty());
+    }
+
+    #[test]
+    fn a_selection_returns_a_hub_at_hub_zoom() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let hub = frame.hubs.first().expect("hub zoom aggregates entities");
+        let selected = select_render_frame(&frame, hub.center[0], hub.center[1], 4.0)
+            .expect("a nearby hub is selected");
+        assert_eq!(
+            selected,
+            Selection::Hub {
+                ids: hub.ids.clone(),
+                count: hub.count,
+                distance: 0.0,
+            }
+        );
+    }
+
+    #[test]
     fn a_render_frame_reports_hub_aggregation() {
         let payload = json!({"nodes": [
             {"id": "a", "label": "A"},
@@ -457,5 +831,242 @@ mod tests {
             .entities
             .iter()
             .all(|entity| entity.lod == LodLevel::Hub));
+    }
+
+    fn layout_entity(id: &str, screen_position: [f64; 2], visible: bool) -> RenderFrameEntity {
+        RenderFrameEntity {
+            id: String::from(id),
+            label: String::from(id),
+            is_edge: false,
+            record: json!({"id": id}),
+            screen_position,
+            visible,
+            lod: LodLevel::Individual,
+            aggregated_count: 1,
+            aggregated_ids: Vec::new(),
+        }
+    }
+
+    fn layout_frame(entities: Vec<RenderFrameEntity>, hubs: Vec<RenderFrameHub>) -> RenderFrame {
+        RenderFrame {
+            viewport: [800.0, 600.0],
+            zoom: 1.0,
+            lod: LodLevel::Individual,
+            entities,
+            hubs,
+            draw_calls: 3,
+        }
+    }
+
+    #[test]
+    fn a_local_layout_is_deterministic_and_preserves_entities() {
+        let payload = json!({"nodes": [
+            {"id": "zeta", "label": "Zeta"},
+            {"id": "alpha", "label": "Alpha"},
+            {"id": "beta", "label": "Beta"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let first = local_layout(&frame, 8.0);
+        let second = local_layout(&frame, 8.0);
+        assert_eq!(
+            serde_json::to_value(&first).expect("first layout serializes"),
+            serde_json::to_value(&second).expect("second layout serializes"),
+        );
+        let ids: Vec<&str> = first
+            .frame
+            .entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["alpha", "beta", "zeta"]);
+    }
+
+    #[test]
+    fn a_local_layout_separates_colliding_visible_entities() {
+        let frame = layout_frame(
+            vec![
+                layout_entity("a", [400.0, 300.0], true),
+                layout_entity("b", [400.5, 300.5], true),
+                layout_entity("c", [400.25, 300.75], true),
+            ],
+            Vec::new(),
+        );
+        let layout = local_layout(&frame, 10.0);
+        for (index, entity) in layout.frame.entities.iter().enumerate() {
+            for other in layout.frame.entities.iter().skip(index + 1) {
+                assert!(
+                    squared_distance(entity.screen_position, other.screen_position) >= 100.0,
+                    "{} and {} still collide",
+                    entity.id,
+                    other.id,
+                );
+            }
+        }
+        assert_eq!(layout.collision_groups, 1);
+        assert_eq!(layout.moved_entities, 3);
+        assert_eq!(layout.remaining_collisions, Some(0));
+    }
+
+    #[test]
+    fn a_local_layout_preserves_hidden_entities_hubs_and_draw_calls() {
+        let hidden = layout_entity("hidden", [20.0, 20.0], false);
+        let hub = RenderFrameHub {
+            cell: [1, 2],
+            center: [50.0, 60.0],
+            count: 4,
+            ids: vec![String::from("a"), String::from("b")],
+        };
+        let frame = layout_frame(
+            vec![
+                layout_entity("a", [400.0, 300.0], true),
+                layout_entity("b", [400.5, 300.5], true),
+                hidden.clone(),
+            ],
+            vec![hub.clone()],
+        );
+        let layout = local_layout(&frame, 10.0);
+        let laid_out_hidden = layout
+            .frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "hidden")
+            .expect("hidden entity remains");
+        assert_eq!(laid_out_hidden.screen_position, hidden.screen_position);
+        assert_eq!(layout.frame.hubs, vec![hub]);
+        assert_eq!(layout.frame.draw_calls, frame.draw_calls);
+    }
+
+    #[test]
+    fn the_dense_fixture_is_deterministic_and_has_high_degree_hubs() {
+        let first = dense_region_payload();
+        let second = dense_region_payload();
+        assert_eq!(first, second);
+        assert_eq!(first["nodes"].as_array().expect("nodes").len(), 128);
+        let edges = first["edges"].as_array().expect("edges");
+        assert_eq!(edges.len(), 1025);
+        let mut degree = std::collections::BTreeMap::<String, usize>::new();
+        for edge in edges {
+            for endpoint in edge["source_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(edge["target_ids"].as_array().into_iter().flatten())
+            {
+                *degree
+                    .entry(endpoint.as_str().expect("endpoint id").to_owned())
+                    .or_default() += 1;
+            }
+        }
+        assert!(degree.values().copied().max().expect("a maximum degree") >= 16);
+        assert!(edges.iter().any(|edge| {
+            edge["source_ids"].as_array().map_or(0, Vec::len)
+                + edge["target_ids"].as_array().map_or(0, Vec::len)
+                >= 3
+        }));
+    }
+
+    #[test]
+    fn the_dense_fixture_layout_is_finite_and_separated() {
+        let frame = render_frame(&dense_region_payload(), [800.0, 600.0], 1.0);
+        let layout = local_layout(&frame, 4.0);
+        let visible: Vec<&RenderFrameEntity> = layout
+            .frame
+            .entities
+            .iter()
+            .filter(|entity| entity.visible)
+            .collect();
+        assert!(visible.iter().all(|entity| entity
+            .screen_position
+            .iter()
+            .all(|coordinate| coordinate.is_finite())));
+        assert_eq!(layout.remaining_collisions, Some(0));
+        for (index, entity) in visible.iter().enumerate() {
+            for other in visible.iter().skip(index + 1) {
+                assert!(squared_distance(entity.screen_position, other.screen_position) >= 16.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_accessible_list_is_sorted_and_excludes_hidden_entities() {
+        let frame = layout_frame(
+            vec![
+                layout_entity("b", [400.0, 300.0], true),
+                layout_entity("a", [401.0, 301.0], true),
+                layout_entity("hidden", [20.0, 20.0], false),
+            ],
+            Vec::new(),
+        );
+        let list = accessible_render_frame(&frame);
+        let ids: Vec<&str> = list
+            .entities
+            .iter()
+            .map(|entity| entity.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["a", "b"]);
+        assert!(list.hubs.is_empty());
+    }
+
+    #[test]
+    fn the_accessible_list_reports_hub_identifiers_and_count() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let list = accessible_render_frame(&frame);
+        assert!(list.entities.is_empty());
+        assert_eq!(list.hubs.len(), 1);
+        assert_eq!(list.hubs[0].count, 3);
+        assert_eq!(list.hubs[0].ids, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn the_entity_inspector_returns_the_exact_core_record() {
+        let record = json!({
+            "id": "alpha",
+            "label": "Alpha",
+            "provenance": {"source": "core-fixture", "evidence": ["e1"]},
+            "acl": ["reader"],
+            "lifecycle": "active",
+        });
+        let frame = render_frame(&json!({"nodes": [record.clone()]}), [800.0, 600.0], 1.0);
+        let inspection =
+            inspect_render_frame(&frame, &InspectionTarget::Entity(String::from("alpha")))
+                .expect("the entity is inspected");
+        assert_eq!(
+            inspection,
+            Inspection::Entity {
+                id: String::from("alpha"),
+                label: String::from("Alpha"),
+                is_edge: false,
+                record,
+            }
+        );
+    }
+
+    #[test]
+    fn the_hub_inspector_returns_members_and_unknown_targets_are_empty() {
+        let payload = json!({"nodes": [
+            {"id": "a", "label": "A"},
+            {"id": "b", "label": "B"},
+            {"id": "c", "label": "C"},
+        ]});
+        let frame = render_frame(&payload, [800.0, 600.0], 0.2);
+        let hub = frame.hubs[0].clone();
+        assert_eq!(
+            inspect_render_frame(&frame, &InspectionTarget::Hub(hub.cell)),
+            Some(Inspection::Hub {
+                cell: hub.cell,
+                count: hub.count,
+                ids: hub.ids,
+            })
+        );
+        assert!(
+            inspect_render_frame(&frame, &InspectionTarget::Entity(String::from("missing")))
+                .is_none()
+        );
+        assert!(inspect_render_frame(&frame, &InspectionTarget::Hub([99, 99])).is_none());
     }
 }

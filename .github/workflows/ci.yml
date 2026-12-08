@@ -116,6 +116,26 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:webgl
 
+      - name: Verify the Worker data runtime
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:data-runtime
+
+      - name: Verify browser durability
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:durability
+
+      - name: Verify page durability in Chromium
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:page-durability -- --browser chromium
+
+      - name: Verify page durability in Firefox
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:page-durability -- --browser firefox
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright

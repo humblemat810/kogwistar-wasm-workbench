@@ -1,4 +1,4 @@
-﻿//! The workbench mutation path.
+//! The workbench mutation path.
 //!
 //! This module applies graph mutations through the shared Core write
 //! contracts that `PgliteStore` already implements. It validates through the
@@ -244,7 +244,7 @@ pub async fn apply_mutation<T: PgliteTransport>(
         .await
         .map_err(|error| format!("the mutation failed: {error}"))?;
 
-    let final_seq = next_event_seq(&store, &namespace).await?;
+    let final_seq = current_event_seq(&store, &namespace).await?;
     let entity_revision = request.entity_revision;
     Ok(json!({
         "op": request.op,
@@ -268,8 +268,8 @@ pub fn authorize_mutation(request: &MutationRequest) -> Result<(), String> {
     Ok(())
 }
 
-/// Read the next namespace-local event sequence.
-async fn next_event_seq<T: PgliteTransport>(
+/// Read the latest committed namespace-local event sequence.
+async fn current_event_seq<T: PgliteTransport>(
     store: &PgliteStore<T>,
     namespace: &str,
 ) -> Result<i64, String> {
@@ -281,7 +281,9 @@ async fn next_event_seq<T: PgliteTransport>(
         .query(&statement)
         .await
         .map_err(|error| error.to_string())?;
-    Ok(kogwistar_store_pglite::json_i64(rows.first().and_then(|row| row.get("seq"))) + 1)
+    Ok(kogwistar_store_pglite::json_i64(
+        rows.first().and_then(|row| row.get("seq")),
+    ))
 }
 
 #[cfg(test)]

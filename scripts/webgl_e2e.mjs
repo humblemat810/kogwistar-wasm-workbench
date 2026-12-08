@@ -19,6 +19,7 @@ const mime = {
 
 function resolveAsset(urlPath) {
   if (urlPath === "/" || urlPath === "/webgl_test.html") return join(webDir, "webgl_test.html");
+  if (urlPath === "/webgl_layout_worker.js") return join(webDir, "webgl_layout_worker.js");
   if (urlPath.startsWith("/pkg/")) return join(webDir, "pkg", urlPath.slice(5));
   if (urlPath.startsWith("/vendor/pglite/")) return join(pgliteDist, urlPath.slice(15));
   return null;
@@ -84,6 +85,13 @@ async function main() {
         const pageState = await page.evaluate(() => document.body.innerText);
         throw new Error(`${error.message}\npage state:\n${pageState}`);
       });
+    const accessibleEntityIds = await page.locator("#accessible-entities button").evaluateAll(
+      (buttons) => buttons.map((button) => button.dataset.entityId),
+    );
+    await page.locator("#accessible-entities button").first().click();
+    await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.kind === "entity");
+    await page.locator("#accessible-hubs button").first().click();
+    await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.hub?.kind === "hub");
     const results = await page.evaluate(() => window.__WEBGL_RESULTS__);
 
     check("WG-1.4: WebGL consumes the Rust frame", results.frames.individual.entities.length === 3, JSON.stringify(results.frames));
@@ -91,6 +99,59 @@ async function main() {
     check("WG-1.6: frame metadata is recorded", results.frames.individual.draw_calls === 3 && results.frames.hub.hubs.length > 0, JSON.stringify(results.frames));
     check("WG-1.7: WebGL renderer is reported", typeof results.renderer === "string" && results.renderer.length > 0, results.renderer);
     check("WG-1.8: page lifecycle has no errors", errors.length === 0, errors.join(" | "));
+    check(
+      "SP-1.9: shell calls Rust selection",
+      results.selection?.entity?.kind === "entity" && results.selection?.hub?.kind === "hub",
+      JSON.stringify(results.selection),
+    );
+    check(
+      "SP-1.10: shell records Rust prefetch plan",
+      results.prefetch?.regions?.[0]?.lower?.[0] === 30
+        && results.prefetch?.regions?.[1]?.lower?.[0] === 10
+        && results.prefetch?.skipped?.length === 1,
+      JSON.stringify(results.prefetch),
+    );
+    check(
+      "DL-1.7: browser obtains the Rust dense fixture",
+      results.dense?.nodeCount === 128 && results.dense?.edgeCount === 1025,
+      JSON.stringify(results.dense),
+    );
+    check(
+      "DL-1.8: browser records the Rust local layout",
+      results.dense?.worker === true && results.dense?.remainingCollisions === 0 && results.dense?.movedEntities > 0,
+      JSON.stringify(results.dense),
+    );
+    check(
+      "DL-1.9: browser records profiling dimensions",
+      results.profile?.population === 1153
+        && results.profile?.visibleEntities === 1153
+        && results.profile?.payloadBytes > 0
+        && ["fixtureMs", "frameMs", "layoutMs", "drawMs"].every((key) => Number.isFinite(results.profile?.[key]))
+        && typeof results.profile?.renderer === "string",
+      JSON.stringify(results.profile),
+    );
+    check("DL-1.10: dense page lifecycle has no errors", errors.length === 0, errors.join(" | "));
+    check(
+      "AX-1.6: accessible DOM follows Rust order",
+      JSON.stringify(accessibleEntityIds) === JSON.stringify(results.accessible?.entityIds)
+        && JSON.stringify(accessibleEntityIds) === JSON.stringify(["alpha", "beta", "zeta"]),
+      JSON.stringify({ accessibleEntityIds, rust: results.accessible }),
+    );
+    const alphaFrame = results.frames.individual.entities.find((entity) => entity.id === "alpha");
+    check(
+      "AX-1.7: entity inspector returns the exact Core record",
+      results.inspection?.entity?.kind === "entity"
+        && JSON.stringify(results.inspection.entity.record) === JSON.stringify(alphaFrame?.record),
+      JSON.stringify(results.inspection.entity),
+    );
+    check(
+      "AX-1.8: hub inspector returns members and count",
+      results.inspection?.hub?.kind === "hub"
+        && results.inspection.hub.count === results.frames.hub.hubs[0].count
+        && JSON.stringify(results.inspection.hub.ids) === JSON.stringify(results.frames.hub.hubs[0].ids),
+      JSON.stringify(results.inspection.hub),
+    );
+    check("AX-1.9: accessible interactions have no errors", errors.length === 0, errors.join(" | "));
   } finally {
     await browser.close();
     server.close();

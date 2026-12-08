@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Worker data runtime proof</title></head>
+  <body>
+    <button id="pan" type="button">Pan</button>
+    <pre id="results">loading</pre>
+    <script type="module">
+      const worker = new Worker("/worker.js", { type: "module" });
+      const pending = new Map();
+      let nextId = 0;
+      const results = { pass: false, worker: true };
+      window.__DATA_RUNTIME_RESULTS__ = results;
+      window.__SLOW_LOAD_PENDING__ = false;
+      window.__PAN_COUNT__ = 0;
+      document.querySelector("#pan").addEventListener("click", () => {
+        window.__PAN_COUNT__ += 1;
+      });
+      worker.onmessage = (event) => {
+        const request = pending.get(event.data.id);
+        if (!request) return;
+        pending.delete(event.data.id);
+        if (event.data.ok) request.resolve(event.data.response);
+        else request.reject(new Error(event.data.error));
+      };
+      worker.onerror = (event) => {
+        const error = new Error(event.message || "Worker failed");
+        results.error = error.message;
+        for (const request of pending.values()) request.reject(error);
+        pending.clear();
+      };
+      function call(command) {
+        const id = ++nextId;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          worker.postMessage({ type: "data-runtime", id, command });
+        });
+      }
+      const region = (x) => ({ lower: [x, 0], upper: [x + 10, 10], level: 1 });
+      const request = (key, priority = "normal") => call({ op: "request", key, priority });
+      const next = () => call({ op: "next" });
+      const complete = (key, payload, watermark = 1) => call({ op: "complete", key, payload, watermark });
+      async function main() {
+        const a = region(0);
+        const b = region(20);
+        const c = region(40);
+        const d = region(60);
+        const e = region(80);
+        await call({ op: "configure", budget: 2 });
+        results.first = await request(a);
+        results.firstNext = await next();
+        results.duplicate = await request(a, "high");
+        results.firstComplete = await complete(a, { marker: "opaque", nodes: [{ id: "alpha" }] }, 1);
+        results.hit = await request(a);
+        await request(b, "low");
+        await request(c, "high");
+        results.priorityNext = await next();
+        await complete(c, { marker: "c" }, 1);
+        results.lowNext = await next();
+        await complete(b, { marker: "b" }, 1);
+        results.metrics = await call({ op: "metrics" });
+        await request(d);
+        await next();
+        results.cancelled = await call({ op: "cancel", key: d });
+        results.staleCompletion = await complete(d, { marker: "stale" }, 1);
+        results.firstEvent = await call({ op: "event", seq: 1 });
+        results.gapEvent = await call({ op: "event", seq: 3 });
+        results.recoveryRequest = await request(b, "low");
+        results.afterGap = await call({ op: "metrics" });
+        await next();
+        await complete(b, { marker: "recovered-b" }, 3);
+        await next();
+        await complete(c, { marker: "recovered-c" }, 3);
+        await request(e);
+        await next();
+        window.__SLOW_LOAD_PENDING__ = true;
+        const slowCompletion = (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return complete(e, { marker: "slow" }, 3);
+        })();
+        results.slowCompletion = await slowCompletion;
+        results.panDuringSlowLoad = window.__PAN_COUNT__;
+        window.__SLOW_LOAD_PENDING__ = false;
+        results.pass = true;
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        worker.terminate();
+      }
+      main().catch((error) => {
+        results.error = String(error && error.stack ? error.stack : error);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw error;
+      });
+    </script>
+  </body>
+</html>

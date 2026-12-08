@@ -100,7 +100,11 @@ fn mutation_json(op: &str, id: &str, revision: i64) -> serde_json::Value {
         "metadata": {"lifecycle_status": "active", "entity_revision": revision},
         "embedding": [1.0, 0.0, 0.0],
         "entity_revision": revision,
-        "principal_id": "receipt-test",
+        "authority": {
+            "schema_version": 1,
+            "delegated_by": "receipt-test",
+            "effective_capabilities": ["workflow.run.write"],
+        },
     })
 }
 
@@ -123,7 +127,7 @@ async fn the_mutation_receipt_matrix() {
     .await;
     match &first {
         Ok(value) => {
-            let has_seq = value["event_seq"].as_i64().is_some_and(|s| s >= 1);
+            let has_seq = value["event_seq"].as_i64() == Some(1);
             let has_rev = value["entity_revision"].as_i64().is_some_and(|r| r >= 1);
             if has_seq && has_rev {
                 println!("PASS  I1 the mutation returns a receipt");
@@ -191,7 +195,7 @@ async fn the_mutation_receipt_matrix() {
     .await;
     match &current {
         Ok(value) => {
-            if value["entity_revision"] == json!(2) {
+            if value["entity_revision"] == json!(2) && value["event_seq"] == json!(2) {
                 println!("PASS  I4 a current revision is accepted");
             } else {
                 println!("FAIL  I4 -> {value}");

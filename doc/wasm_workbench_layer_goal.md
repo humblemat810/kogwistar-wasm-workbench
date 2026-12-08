@@ -67,6 +67,18 @@ A skipped or unrun case is not a pass.
 | Browser delegation authority | 11 | 11 | 0 | 0 | PASS |
 | Executable sync messages | 11 | 11 | 0 | 0 | PASS |
 | Fragment bridge | 7 | 7 | 0 | 0 | PASS |
+| WebGL baseline | 8 | 8 | 0 | 0 | PASS |
+| Conversation and memory | 9 | 9 | 0 | 0 | PASS |
+| Selection and prefetch | 12 | 12 | 0 | 0 | PASS |
+| Dense local layout | 11 | 11 | 0 | 0 | PASS |
+| Accessible inspector | 10 | 10 | 0 | 0 | PASS |
+| Worker data runtime | 12 | 12 | 0 | 0 | PASS |
+| Browser durability | 11 | 11 | 0 | 0 | PASS |
+| Page durability | 5 | 5 | 0 | 0 | PASS |
+
+**Fine frozen batch: 171/171 (100%).** Coarse ADR completion is not yet
+claimed: the representative-target-hardware performance gate still requires
+an explicit budget and evidence on the selected machine.
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
 
@@ -648,10 +660,297 @@ crates.
   remain green.
 - The complete workbench unit batch passes 49 of 49.
 
+# Thirteenth slice: selection and prefetch scheduling
+
+ADR-WBW phases 2.3 and 3.1: priority, prefetch, cancellation and the camera
+selection. Rust owns the ordered prefetch queue and the selection hit test;
+the browser shell only sends screen coordinates and draws the result. This
+slice does not add graph semantics, identity, ACL or ranking logic.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| SP-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_selection_returns_the_nearest_visible_entity` | native | the selection returns the nearest visible entity inside the hit radius |
+| SP-1.2 | same binary, `render_model::tests::a_selection_prefers_the_lowest_identifier_on_a_tie` | native | an exact tie chooses the sorted entity with the lowest identifier |
+| SP-1.3 | same binary, `render_model::tests::a_selection_returns_nothing_outside_the_hit_radius` | native | no entity or hub is selected when the point misses the hit radius |
+| SP-1.4 | same binary, `render_model::tests::a_selection_returns_a_hub_at_hub_zoom` | native | a hub hit returns the hub identifiers and count instead of recreating a node |
+| SP-1.5 | same binary, `data_runtime::tests::a_prefetch_queue_runs_high_priority_before_low` | native | the queue orders by priority and preserves arrival order within a priority |
+| SP-1.6 | same binary, `data_runtime::tests::a_prefetch_queue_deduplicates_and_cancels_one_region` | native | duplicate regions join one slot and cancellation removes only that slot |
+| SP-1.7 | same binary, `data_runtime::tests::a_prefetch_plan_skips_cached_regions` | native | the plan skips keys already present in the bounded cache |
+| SP-1.8 | `cargo build --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --target wasm32-unknown-unknown` | browser compile | the selection and scheduler compile for the browser target |
+| SP-1.9 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | the WebGL shell calls the Rust selection export and records entity and hub selections |
+| SP-1.10 | same script, prefetch check | browser | the page records a Rust-planned queue that orders priorities and skips a cached region |
+| SP-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+| SP-1.12 | same browser script, page lifecycle | browser | the page has no uncaught error |
+
+**Result: 12/12 PASS.** The baseline compile failed before implementation
+because `Selection`, `PrefetchQueue`, `PrefetchPriority`, `PrefetchRequest`
+and `plan_prefetch` did not exist; this reproduced the frozen gap.
+
+- SP-1.1 through SP-1.4 PASS: `select_render_frame` chooses the nearest
+  visible entity inside the hit radius, resolves an exact tie by the lowest
+  sorted identifier, rejects points outside the radius, and reports a hub by
+  its identifiers and count at hub zoom.
+- SP-1.5 through SP-1.7 PASS: the queue orders `High`, `Normal`, then `Low`,
+  preserves arrival order in one priority, deduplicates one region, cancels
+  only that slot, and the plan skips cached regions.
+- SP-1.8 PASS: `node scripts/build-wasm.mjs` compiles the new Rust exports for
+  `wasm32-unknown-unknown`.
+- SP-1.9 and SP-1.10 PASS in real Chromium: the WebGL page calls
+  `select_render_frame_json` and `plan_prefetch_json` through generated JS
+  wrappers, records both selection kinds, records high-priority-first ordering,
+  and records the cached-region skip. JavaScript does not recompute either
+  semantic.
+- SP-1.11 PASS: Clippy with `--features native --all-targets -D warnings` has
+  no findings.
+- SP-1.12 PASS: Chromium reports no uncaught page error or console error.
+
+Final evidence: the complete workbench lib batch passes 58/58; fmt with
+`--check`, the explicit `wasm32-unknown-unknown` build, and Chromium
+`scripts/webgl_e2e.mjs --browser chromium` pass.
+
 The conversation execution exposed one Core browser blocker: native operation
 duration used `std::time::Instant`, which traps in a browser. Core PR #96 now
 uses the native clock on native targets and `web_time::Instant` in the browser,
 preserving native duration telemetry and operation semantics.
+
+# Fourteenth slice: dense local layout and profiling
+
+ADR-WBW phase 3, items 3 and 4: the local layout and the WebGL profile
+before any WebGPU decision. Rust owns the deterministic collision layout and
+the dense fixture. The browser only invokes the exports, draws the frame and
+measures wall-clock durations. This slice records profiling dimensions; it
+does not invent a hardware-independent latency threshold or claim the final
+representative-hardware performance gate.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| DL-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_local_layout_is_deterministic_and_preserves_entities` | native | the local layout is deterministic and preserves ordered entity identifiers |
+| DL-1.2 | same binary, `render_model::tests::a_local_layout_separates_colliding_visible_entities` | native | visible entities in one collision cell are at least the requested separation apart |
+| DL-1.3 | same binary, `render_model::tests::a_local_layout_preserves_hidden_entities_hubs_and_draw_calls` | native | hidden entities, hubs and the draw-call count are unchanged |
+| DL-1.4 | same binary, `render_model::tests::the_dense_fixture_is_deterministic_and_has_high_degree_hubs` | native | the shared dense fixture is deterministic, has high-degree nodes and retains a multi-participant hyperedge |
+| DL-1.5 | same binary, `render_model::tests::the_dense_fixture_layout_is_finite_and_separated` | native | the dense workload produces only finite positions and no visible collision |
+| DL-1.6 | `node scripts/build-wasm.mjs` | browser compile | the dense fixture and local layout exports compile for `wasm32-unknown-unknown` |
+| DL-1.7 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | a real browser obtains the dense fixture from Rust |
+| DL-1.8 | same script, dense layout | browser | the browser records the Rust local layout and its collision check |
+| DL-1.9 | same script, profile dimensions | browser | the page records population, visible entities, payload bytes, fixture/layout/frame/draw durations and renderer |
+| DL-1.10 | same script, page lifecycle | browser | the page has no uncaught error |
+| DL-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 11/11 PASS.** The baseline compile failed because `local_layout`,
+`LocalLayout` and `dense_region_payload` did not exist.
+
+- DL-1.1 through DL-1.3 PASS: the deterministic grid layout preserves sorted
+  identifiers, separates visible collisions, and leaves hidden entities, hubs
+  and draw-call counts unchanged.
+- DL-1.4 and DL-1.5 PASS: native and browser use the same Rust-generated
+  fixture with 128 nodes, 1024 ordinary edges and one multi-participant
+  hyperedge. Its 1153 visible entities have finite positions and zero
+  remaining collisions.
+- DL-1.6 PASS: `node scripts/build-wasm.mjs` compiles both new Rust exports
+  for `wasm32-unknown-unknown`.
+- DL-1.7 through DL-1.10 PASS in real Chromium. A module Worker calls
+  `dense_fixture_json`, `render_frame_json` and `local_layout_json`; the main
+  thread only draws the small WebGL baseline and records the Worker result.
+  JavaScript does not calculate the layout or the collision predicate.
+- DL-1.11 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 63/63. The recorded Chromium run
+uses SwiftShader and reports 1153 visible entities, 116766 payload bytes,
+fixture/frame/layout/draw durations of 109.6/157.1/103.1/0.4 ms, and no page
+error. These are profiling observations, not a portable latency threshold.
+The representative-target-hardware performance exit gate therefore remains
+open rather than being inferred from this run.
+
+# Fifteenth slice: accessible entities and the inspector
+
+ADR-WBW phase 3, item 5: the accessible entity list and the inspector.
+Rust owns the visible, ordered list and returns the opaque Core record to the
+inspector. The browser only creates accessible buttons and displays the
+selected Rust result; it does not reinterpret provenance, ACL or graph state.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| AX-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::the_accessible_list_is_sorted_and_excludes_hidden_entities` | native | the accessible list is sorted by identifier and excludes hidden entities |
+| AX-1.2 | same binary, `render_model::tests::the_accessible_list_reports_hub_identifiers_and_count` | native | hub-level accessibility reports the hub identifiers and count |
+| AX-1.3 | same binary, `render_model::tests::the_entity_inspector_returns_the_exact_core_record` | native | the inspector returns the opaque Core record without projection drift |
+| AX-1.4 | same binary, `render_model::tests::the_hub_inspector_returns_members_and_unknown_targets_are_empty` | native | hub inspection returns identifiers/count and an unknown target returns no inspection |
+| AX-1.5 | `node scripts/build-wasm.mjs` | browser compile | the accessibility and inspector exports compile for `wasm32-unknown-unknown` |
+| AX-1.6 | `node scripts/webgl_e2e.mjs --browser chromium` | browser | accessible DOM buttons follow the Rust-sorted entity list |
+| AX-1.7 | same script, entity inspector | browser | clicking an entity button displays the exact Core record returned by Rust |
+| AX-1.8 | same script, hub inspector | browser | clicking a hub button displays the Rust-provided identifiers and count |
+| AX-1.9 | same script, page lifecycle | browser | the accessible interactions produce no uncaught error |
+| AX-1.10 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 10/10 PASS.** The baseline compile failed because the accessible
+list, inspection target and inspector did not exist.
+
+- AX-1.1 and AX-1.2 PASS: Rust returns sorted visible entities, excludes
+  hidden entities, and exposes hub identifiers and counts at hub zoom.
+- AX-1.3 and AX-1.4 PASS: entity inspection preserves the complete opaque
+  Core record, hub inspection preserves members/count, and unknown targets
+  return no inspection.
+- AX-1.5 PASS: `node scripts/build-wasm.mjs` compiles both new exports for
+  `wasm32-unknown-unknown`.
+- AX-1.6 through AX-1.9 PASS in real Chromium: the DOM buttons follow the
+  Rust order, real Playwright clicks inspect an entity and a hub, the entity
+  record is exactly equal to the frame record, and no page error occurs.
+- AX-1.10 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 67/67. The browser does not derive
+an inspector projection or reinterpret ACL, provenance or lifecycle fields.
+
+# Sixteenth slice: the worker-owned data runtime
+
+ADR-WBW phase 2, items 2 to 5 and its exit gate. Rust owns persistent
+request, cache, queue and watermark state inside the Worker. JavaScript only
+carries commands and opaque payloads. A delayed async adapter proves that a
+slow load does not block the page; it is not presented as a backend latency
+benchmark.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| WC-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- data_runtime::tests::a_completed_region_is_served_from_the_cache` | native | a completed region is returned as a cache hit with its opaque payload |
+| WC-1.2 | same binary, `data_runtime::tests::duplicate_requests_deduplicate_and_a_cancelled_completion_is_rejected` | native | duplicate in-flight requests join one slot and a cancelled completion cannot populate the cache |
+| WC-1.3 | same binary, `data_runtime::tests::the_runtime_schedules_priority_and_fifo` | native | the integrated runtime schedules high priority first and FIFO within one priority |
+| WC-1.4 | same binary, `data_runtime::tests::the_runtime_enforces_the_bounded_lru_cache` | native | integrated completions cannot exceed the budget and evict the least recently used region |
+| WC-1.5 | same binary, `data_runtime::tests::an_event_gap_invalidates_and_schedules_recovery` | native | an event gap invalidates stale state and schedules affected regions for high-priority recovery |
+| WC-1.6 | `node scripts/build-wasm.mjs` | browser compile | the persistent data runtime command export compiles for `wasm32-unknown-unknown` |
+| WC-1.7 | `node scripts/data_runtime_e2e.mjs --browser chromium` | browser | a real Worker reports deduplication, cache hits and bounded LRU metrics |
+| WC-1.8 | same script, cancellation | browser | a cancelled Worker request rejects its late completion |
+| WC-1.9 | same script, event recovery | browser | a sequence gap invalidates stale cache state and schedules recovery |
+| WC-1.10 | same script, delayed adapter | browser | the page still handles a pan/click while the Worker awaits a delayed load |
+| WC-1.11 | same script, page lifecycle | browser | the Worker runtime checks produce no uncaught error |
+| WC-1.12 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 12/12 PASS.** The baseline compile failed because the integrated
+`BrowserDataRuntime` and its request/recovery types did not exist.
+
+- WC-1.1 through WC-1.5 PASS: completed regions become cache hits, duplicate
+  in-flight requests deduplicate, late completions after cancellation are
+  rejected, priority/FIFO is preserved, the LRU budget is enforced, and an
+  event gap invalidates cached/in-flight/queued regions before scheduling
+  high-priority recovery.
+- WC-1.6 PASS: `node scripts/build-wasm.mjs` compiles the persistent command
+  ABI for `wasm32-unknown-unknown`.
+- WC-1.7 through WC-1.11 PASS in real Chromium: a dedicated Worker owns the
+  Rust state, reports deduplication/hits/evictions, rejects a stale cancelled
+  completion, recovers a `[2, 2]` event gap, and accepts a delayed load while
+  the page handles a real pan click. No page error occurs.
+- WC-1.12 PASS: Clippy with warnings denied has no findings.
+
+The complete workbench lib batch passes 72/72. Fragment, worker SSE and the
+full PGlite browser proof also pass after the shared Worker change. The
+delayed adapter proves the Phase 2 non-blocking behaviour and bounded cache;
+it is not a network/backend performance benchmark.
+
+# Seventeenth slice: PGlite durability and recovery
+
+The browser durability proof reuses the real mutation transaction and Core
+read/vector contracts. A transport adapter rejects only the event append,
+so the preceding projection write must roll back. Clean and
+abrupt Worker restarts then reopen the same IndexedDB database. PostgreSQL
+transaction atomicity is asserted separately from browser-storage durability.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| DG-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- durability::tests::the_event_failure_adapter_only_rejects_event_appends` | native | the adapter rejects only event append and delegates projection/rollback |
+| DG-1.2 | same binary, `durability::tests::the_report_preserves_records_and_vector_evidence` | native | the report preserves document, metadata, embedding and vector evidence without ranking claims |
+| DG-1.3 | `node scripts/build-wasm.mjs` | browser compile | the mutation and durability exports compile for `wasm32-unknown-unknown` |
+| DG-1.4 | `node scripts/durability_e2e.mjs --browser chromium` | browser | an injected event append failure rolls back the second projection write and does not advance the event sequence |
+| DG-1.5 | same script, clean reload | browser | a clean Worker restart reopens the same database and returns the committed node/event/embedding |
+| DG-1.6 | same script, lifecycle filtering | browser | a tombstoned record remains in the projection but is excluded by the active-metadata vector filter |
+| DG-1.7 | same script, abrupt restart | browser | a second committed group survives abrupt Worker termination and reopen |
+| DG-1.8 | same script, event sequence | browser | successful commits report sequence 1/2/3/4 and the rollback adds no event |
+| DG-1.9 | same script, vector limitation | browser | the report exposes id-ordered fallback evidence without claiming pgvector ranking |
+| DG-1.10 | same script, page lifecycle | browser | the durability proof produces no uncaught error |
+| DG-1.11 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 11/11 PASS.** The initial repeated-UPSERT trigger was invalid
+because Core appends are idempotent. The reproduced failure replaced it with
+an explicit query-transport event failure and a new REPLACE event, without
+changing the frozen denominator.
+
+- DG-1.1 and DG-1.2 PASS: the adapter rejects only event-append queries and
+  delegates projection/schema/transaction statements; the report preserves
+  document, metadata, embedding and vector evidence.
+- DG-1.3 PASS: both mutation and durability exports compile for the browser.
+- DG-1.4 PASS: the injected append fails inside the mutation transaction;
+  the original document/revision/embedding remain and the event sequence is 1.
+- DG-1.5 and DG-1.6 PASS: a clean Worker restart reopens the same IndexedDB
+  state, the tombstone remains in the projection, and the active-metadata
+  vector filter excludes it.
+- DG-1.7 and DG-1.8 PASS: a second committed group survives abrupt Worker
+  termination; successful receipts are exactly sequence 1/2/3/4 and rollback
+  adds no event. Browser evidence exposed and fixed a latest+1 receipt bug;
+  native receipt integration now checks exact sequences 1 and 2 and passes.
+- DG-1.9 PASS: PGlite reports `pglite_id_order_fallback` and zero fallback
+  distances; this is not presented as pgvector similarity ranking.
+- DG-1.10 and DG-1.11 PASS: Chromium has no page error and Clippy has no
+  findings. The complete workbench lib batch passes 74/74.
+
+The durability claim is limited to committed records observed after clean
+and abrupt Worker restart in this Chromium run. It is not a guarantee for an
+uncommitted transaction, browser-process crash, OS power loss or storage
+quota failure. SQL atomicity and browser-storage durability remain separate.
+
+# Eighteenth slice: page durability and Firefox
+
+G4 requires evidence after a page reload and after abrupt page termination;
+Worker-only restarts do not prove that dimension. This slice reuses the same
+mutation/read contracts and IndexedDB name across page lifetimes, then runs
+the same proof in Chromium and Firefox. ADR-WBW-005 already decides the MCP
+role: the browser is a client, so no duplicate MCP server is implemented.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| PG-1.1 | `node scripts/page_durability_e2e.mjs --browser chromium` | browser | a clean page reload reads the committed node/event/embedding from the same IndexedDB database |
+| PG-1.2 | same script, abrupt page termination | browser | a second committed group is read after the previous page closes without a clean shutdown |
+| PG-1.3 | `node scripts/page_durability_e2e.mjs --browser firefox` | browser | the same commit/reload/abrupt-reopen sequence passes in Firefox |
+| PG-1.4 | both browser runs, page lifecycle | browser | neither browser reports an uncaught page error |
+| PG-1.5 | `.github/workflows/ci.yml`, `package.json` | CI | both real-browser page durability commands run in CI |
+
+**Result: 5/5 PASS.** The baseline failed because the page durability
+driver did not exist.
+
+- PG-1.1 PASS in real Chromium and Firefox: after a clean close and actual
+  `page.reload()`, the same IndexedDB name returns the original node, event
+  sequence 1 and embedding.
+- PG-1.2 PASS in both browsers: after a second commit and `page.close()`
+  without a clean shutdown, a new page returns both groups and event
+  sequence 2.
+- PG-1.3 PASS: the same script completed against the actual Firefox
+  executable as well as Chromium; no browser was substituted.
+- PG-1.4 PASS: neither browser reported an uncaught page error.
+- PG-1.5 PASS: `test:page-durability` runs both browser commands in CI.
+
+This completes G4 at the page-lifetime scope tested here. It does not claim
+durability for an uncommitted transaction, OS crash, power loss, quota
+exhaustion or browser-storage eviction. `PLAYWRIGHT_EXECUTABLE_PATH` may
+select an already installed browser; CI uses its normal Playwright install.
 
 # What this goal does not claim
 
@@ -659,8 +958,8 @@ preserving native duration telemetry and operation semantics.
   a TCP socket; the transport decision is Phase 4 in the ADR pack.
 - It does not claim a WASI runtime. WASI is compile-checked separately and is
   never inferred from the browser.
-- It does not claim the workbench renderer, the viewport planner or the
-  worker cache. Those are Phase 2 and Phase 3.
+- It does not claim the final representative-target-hardware performance
+  gate.
 - It does not claim the native-only capabilities: the Postgres store, the
   Chroma store in its current trait shape, the axum API and the CPython
   bridge.

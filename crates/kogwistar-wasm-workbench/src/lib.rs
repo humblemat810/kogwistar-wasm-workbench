@@ -19,11 +19,201 @@ pub mod transport;
 pub mod authority;
 pub mod browser_services;
 pub mod data_runtime;
+pub mod durability;
+
+/// Apply a mutation through the same transaction used by proposal confirmation.
+#[wasm_bindgen]
+pub async fn apply_mutation_wasm(schema: String, payload_json: String) -> Result<String, JsValue> {
+    let payload: Value = serde_json::from_str(&payload_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid mutation payload: {error}")))?;
+    let request =
+        mutation::parse_mutation_request(&payload).map_err(|error| JsValue::from_str(&error))?;
+    let result = mutation::apply_mutation(&schema, transport::PgliteWasmTransport::new(), &request)
+        .await
+        .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&result).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Inject an event-append failure to prove the mutation transaction rolls back.
+#[wasm_bindgen]
+pub async fn apply_mutation_event_failure_wasm(
+    schema: String,
+    payload_json: String,
+) -> Result<String, JsValue> {
+    let payload: Value = serde_json::from_str(&payload_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid mutation payload: {error}")))?;
+    let request =
+        mutation::parse_mutation_request(&payload).map_err(|error| JsValue::from_str(&error))?;
+    let result = durability::apply_mutation_with_event_failure(
+        &schema,
+        transport::PgliteWasmTransport::new(),
+        &request,
+    )
+    .await
+    .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&result).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Read durable mutation, event and active-vector evidence through Core.
+#[wasm_bindgen]
+pub async fn read_durability_wasm(
+    schema: String,
+    entity_ids_json: String,
+) -> Result<String, JsValue> {
+    let entity_ids: Vec<String> = serde_json::from_str(&entity_ids_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid entity ids: {error}")))?;
+    let report = durability::read_durability_report(
+        &schema,
+        transport::PgliteWasmTransport::new(),
+        entity_ids,
+    )
+    .await
+    .map_err(|error| JsValue::from_str(&error))?;
+    serde_json::to_string(&report).map_err(|error| JsValue::from_str(&error.to_string()))
+}
 pub mod generation;
 pub mod search_lane;
 pub mod sync;
 
 pub mod render_model;
+
+thread_local! {
+    static DATA_RUNTIME: RefCell<data_runtime::BrowserDataRuntime> =
+        RefCell::new(data_runtime::BrowserDataRuntime::new(2));
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum DataRuntimeCommand {
+    Configure {
+        budget: usize,
+    },
+    Request {
+        key: data_runtime::RegionKey,
+        priority: data_runtime::PrefetchPriority,
+    },
+    Next,
+    Complete {
+        key: data_runtime::RegionKey,
+        payload: Value,
+        watermark: i64,
+    },
+    Cancel {
+        key: data_runtime::RegionKey,
+    },
+    Event {
+        seq: i64,
+    },
+    Metrics,
+}
+
+/// Execute one command against the Worker-owned persistent data runtime.
+#[wasm_bindgen]
+pub fn data_runtime_command_json(command_json: String) -> Result<String, JsValue> {
+    let command: DataRuntimeCommand = serde_json::from_str(&command_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid data runtime command: {error}")))?;
+    DATA_RUNTIME.with(|runtime| {
+        let mut runtime = runtime.borrow_mut();
+        let response = match command {
+            DataRuntimeCommand::Configure { budget } => {
+                *runtime = data_runtime::BrowserDataRuntime::new(budget);
+                serde_json::json!({"configured": true})
+            }
+            DataRuntimeCommand::Request { key, priority } => {
+                serde_json::to_value(runtime.request(key, priority))
+                    .map_err(|error| JsValue::from_str(&error.to_string()))?
+            }
+            DataRuntimeCommand::Next => serde_json::json!({"key": runtime.next_request()}),
+            DataRuntimeCommand::Complete {
+                key,
+                payload,
+                watermark,
+            } => serde_json::json!({
+                "accepted": runtime.complete_request(key, payload, watermark),
+            }),
+            DataRuntimeCommand::Cancel { key } => {
+                serde_json::json!({"cancelled": runtime.cancel_request(&key)})
+            }
+            DataRuntimeCommand::Event { seq } => {
+                serde_json::json!({"recovery": runtime.apply_event(seq)})
+            }
+            DataRuntimeCommand::Metrics => serde_json::json!({
+                "cache": runtime.cache_metrics(),
+                "queued": runtime.queued_len(),
+                "in_flight": runtime.in_flight_len(),
+                "last_seq": runtime.last_seq(),
+            }),
+        };
+        serde_json::to_string(&response).map_err(|error| JsValue::from_str(&error.to_string()))
+    })
+}
+
+/// Select an entity or hub in a Rust-owned render frame.
+#[wasm_bindgen]
+pub fn select_render_frame_json(
+    frame_json: String,
+    screen_x: f64,
+    screen_y: f64,
+    hit_radius: f64,
+) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let selection = render_model::select_render_frame(&frame, screen_x, screen_y, hit_radius);
+    serde_json::to_string(&selection).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Plan prefetch regions with the Rust-owned priority and cache policy.
+#[wasm_bindgen]
+pub fn plan_prefetch_json(
+    request_json: String,
+    cached_keys_json: String,
+) -> Result<String, JsValue> {
+    let requests: Vec<data_runtime::PrefetchRequest> = serde_json::from_str(&request_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid prefetch request: {error}")))?;
+    let cached_keys: Vec<data_runtime::RegionKey> = serde_json::from_str(&cached_keys_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid cached keys: {error}")))?;
+    let plan = data_runtime::plan_prefetch(&requests, &cached_keys);
+    serde_json::to_string(&plan).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Return the deterministic dense workload used by native and browser profiling.
+#[wasm_bindgen]
+pub fn dense_fixture_json() -> Result<String, JsValue> {
+    serde_json::to_string(&render_model::dense_region_payload())
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Apply the deterministic local collision layout in Rust.
+#[wasm_bindgen]
+pub fn local_layout_json(frame_json: String, min_separation: f64) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let layout = render_model::local_layout(&frame, min_separation);
+    serde_json::to_string(&layout).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Return the visible, ordered accessibility model for a render frame.
+#[wasm_bindgen]
+pub fn accessible_render_frame_json(frame_json: String) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let list = render_model::accessible_render_frame(&frame);
+    serde_json::to_string(&list).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+/// Inspect an entity or hub without projecting away its Core record.
+#[wasm_bindgen]
+pub fn inspect_render_frame_json(
+    frame_json: String,
+    target_json: String,
+) -> Result<String, JsValue> {
+    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+    let target: render_model::InspectionTarget = serde_json::from_str(&target_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid inspection target: {error}")))?;
+    let inspection = render_model::inspect_render_frame(&frame, &target);
+    serde_json::to_string(&inspection).map_err(|error| JsValue::from_str(&error.to_string()))
+}
 
 /// Build a browser render frame without running graph semantics in JavaScript.
 #[wasm_bindgen]
