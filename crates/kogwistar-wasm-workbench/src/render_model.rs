@@ -362,12 +362,25 @@ pub struct RenderFrameHub {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderFrameEdge {
+    pub id: String,
+    pub label: String,
+    pub is_hyperedge: bool,
+    pub start: [f64; 2],
+    pub end: [f64; 2],
+    pub endpoint_positions: Vec<[f64; 2]>,
+    pub center: [f64; 2],
+    pub visible: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderFrame {
     pub viewport: [f64; 2],
     pub zoom: f64,
     pub lod: LodLevel,
     pub entities: Vec<RenderFrameEntity>,
     pub hubs: Vec<RenderFrameHub>,
+    pub edges: Vec<RenderFrameEdge>,
     pub draw_calls: usize,
 }
 
@@ -688,6 +701,7 @@ pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
         }
     }
     let remaining_collisions = count_remaining_collisions(&layout, min_separation);
+    layout.edges = build_render_edges(&layout.entities);
     LocalLayout {
         frame: layout,
         collision_groups,
@@ -758,7 +772,7 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
     let (entities, hubs, _) = apply_camera(entities, &camera, &mut |entity| {
         boundary_entities.contains(entity.id.as_str())
     });
-    let frame_entities = entities
+    let frame_entities: Vec<RenderFrameEntity> = entities
         .iter()
         .map(|entity| RenderFrameEntity {
             id: entity.id.clone(),
@@ -772,6 +786,7 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
             aggregated_ids: entity.aggregated_ids.clone(),
         })
         .collect();
+    let frame_edges = build_render_edges(&frame_entities);
     let frame_hubs: Vec<RenderFrameHub> = hubs
         .iter()
         .map(|hub| RenderFrameHub {
@@ -788,8 +803,87 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
         lod,
         entities: frame_entities,
         hubs: frame_hubs,
+        edges: frame_edges,
         draw_calls,
     }
+}
+
+fn build_render_edges(entities: &[RenderFrameEntity]) -> Vec<RenderFrameEdge> {
+    let position_map: BTreeMap<&str, [f64; 2]> = entities
+        .iter()
+        .map(|entity| (entity.id.as_str(), entity.screen_position))
+        .collect();
+    let empty = Vec::new();
+    entities
+        .iter()
+        .filter(|entity| entity.is_edge)
+        .map(|entity| {
+            let source_ids = entity
+                .record
+                .get("source_ids")
+                .and_then(Value::as_array)
+                .unwrap_or(&empty);
+            let target_ids = entity
+                .record
+                .get("target_ids")
+                .and_then(Value::as_array)
+                .unwrap_or(&empty);
+            let endpoint_ids: Vec<&str> = source_ids
+                .iter()
+                .chain(target_ids)
+                .filter_map(Value::as_str)
+                .collect();
+            let endpoint_positions: Vec<[f64; 2]> = endpoint_ids
+                .iter()
+                .filter_map(|id| position_map.get(id).copied())
+                .collect();
+            let is_hyperedge = endpoint_ids.len() > 2;
+            let visible = if is_hyperedge {
+                endpoint_positions.len() == endpoint_ids.len()
+            } else {
+                endpoint_ids.len() == 2 && endpoint_positions.len() == 2
+            };
+            let (start, end, center) = if !visible {
+                ([0.0, 0.0], [0.0, 0.0], [0.0, 0.0])
+            } else if is_hyperedge {
+                (
+                    [0.0, 0.0],
+                    [0.0, 0.0],
+                    [
+                        endpoint_positions
+                            .iter()
+                            .map(|position| position[0])
+                            .sum::<f64>()
+                            / endpoint_positions.len() as f64,
+                        endpoint_positions
+                            .iter()
+                            .map(|position| position[1])
+                            .sum::<f64>()
+                            / endpoint_positions.len() as f64,
+                    ],
+                )
+            } else {
+                (
+                    endpoint_positions[0],
+                    endpoint_positions[1],
+                    [
+                        (endpoint_positions[0][0] + endpoint_positions[1][0]) / 2.0,
+                        (endpoint_positions[0][1] + endpoint_positions[1][1]) / 2.0,
+                    ],
+                )
+            };
+            RenderFrameEdge {
+                id: entity.id.clone(),
+                label: entity.label.clone(),
+                is_hyperedge,
+                start,
+                end,
+                endpoint_positions,
+                center,
+                visible,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -818,6 +912,101 @@ mod tests {
             assert!(entity.visible);
         }
         assert_eq!(frame.draw_calls, 3);
+    }
+
+    #[test]
+    fn a_render_frame_resolves_binary_edge_endpoints() {
+        let payload = json!({
+            "nodes": [{"id": "alpha"}, {"id": "beta"}],
+            "edges": [{
+                "id": "edge-alpha-beta",
+                "source_ids": ["alpha"],
+                "target_ids": ["beta"],
+            }],
+        });
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let edge = &frame.edges[0];
+        let alpha = frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "alpha")
+            .unwrap();
+        let beta = frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "beta")
+            .unwrap();
+        assert!(!edge.is_hyperedge);
+        assert!(edge.visible);
+        assert_eq!(edge.start, alpha.screen_position);
+        assert_eq!(edge.end, beta.screen_position);
+        assert_eq!(
+            edge.endpoint_positions,
+            vec![alpha.screen_position, beta.screen_position]
+        );
+    }
+
+    #[test]
+    fn a_render_frame_resolves_hyperedge_and_edge_participants() {
+        let payload = json!({
+            "nodes": [{"id": "alpha"}, {"id": "beta"}, {"id": "zeta"}],
+            "edges": [
+                {
+                    "id": "edge-alpha-beta",
+                    "source_ids": ["alpha"],
+                    "target_ids": ["beta"],
+                },
+                {
+                    "id": "hyperedge-context",
+                    "source_ids": ["alpha", "edge-alpha-beta"],
+                    "target_ids": ["beta", "zeta"],
+                },
+            ],
+        });
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        let hyperedge = frame
+            .edges
+            .iter()
+            .find(|edge| edge.id == "hyperedge-context")
+            .unwrap();
+        let positions: Vec<[f64; 2]> = ["alpha", "edge-alpha-beta", "beta", "zeta"]
+            .iter()
+            .map(|id| {
+                frame
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == *id)
+                    .unwrap()
+                    .screen_position
+            })
+            .collect();
+        assert!(hyperedge.is_hyperedge);
+        assert!(hyperedge.visible);
+        assert_eq!(hyperedge.endpoint_positions, positions);
+        assert_eq!(
+            hyperedge.center,
+            [
+                positions.iter().map(|position| position[0]).sum::<f64>() / 4.0,
+                positions.iter().map(|position| position[1]).sum::<f64>() / 4.0,
+            ],
+        );
+    }
+
+    #[test]
+    fn a_render_frame_hides_edges_with_unresolved_endpoints() {
+        let payload = json!({
+            "nodes": [{"id": "alpha"}],
+            "edges": [{
+                "id": "edge-missing-target",
+                "source_ids": ["alpha"],
+                "target_ids": ["missing"],
+            }],
+        });
+        let frame = render_frame(&payload, [800.0, 600.0], 1.0);
+        assert_eq!(frame.edges.len(), 1);
+        assert!(!frame.edges[0].visible);
+        assert_eq!(frame.edges[0].start, [0.0, 0.0]);
+        assert_eq!(frame.edges[0].end, [0.0, 0.0]);
     }
 
     #[test]
@@ -936,6 +1125,7 @@ mod tests {
             lod: LodLevel::Individual,
             entities,
             hubs,
+            edges: Vec::new(),
             draw_calls: 3,
         }
     }
@@ -987,6 +1177,35 @@ mod tests {
         assert_eq!(layout.collision_groups, 1);
         assert_eq!(layout.moved_entities, 3);
         assert_eq!(layout.remaining_collisions, Some(0));
+    }
+
+    #[test]
+    fn a_local_layout_reprojects_edges_after_moving_entities() {
+        let payload = json!({
+            "nodes": [{"id": "alpha"}, {"id": "beta"}],
+            "edges": [{
+                "id": "edge-alpha-beta",
+                "source_ids": ["alpha"],
+                "target_ids": ["beta"],
+            }],
+        });
+        let frame = render_frame(&payload, [800.0, 600.0], 240.0);
+        let layout = local_layout(&frame, 80.0);
+        assert!(layout.moved_entities >= 2);
+        let alpha = layout
+            .frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "alpha")
+            .unwrap();
+        let beta = layout
+            .frame
+            .entities
+            .iter()
+            .find(|entity| entity.id == "beta")
+            .unwrap();
+        assert_eq!(layout.frame.edges[0].start, alpha.screen_position);
+        assert_eq!(layout.frame.edges[0].end, beta.screen_position);
     }
 
     #[test]
