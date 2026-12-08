@@ -952,6 +952,30 @@ durability for an uncommitted transaction, OS crash, power loss, quota
 exhaustion or browser-storage eviction. `PLAYWRIGHT_EXECUTABLE_PATH` may
 select an already installed browser; CI uses its normal Playwright install.
 
+# Nineteenth slice: reproducible performance gate
+
+ADR-WBW phase 3 exit gate: profile WebGL before WebGPU on representative
+dense fixtures. Three Rust-generated shapes run through the real Worker and
+WebGL path with one warmup and three measured iterations. The gate uses
+explicit per-shape p95 budgets on the current debug-WASM target class; it
+does not claim a hardware-independent threshold or million-node scalability.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| PF-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::the_dense_fixture_shape_scales_and_preserves_hyperedge_participants` | native | the fixture scales and preserves the requested hyperedge participant count |
+| PF-1.2 | `node scripts/build-wasm.mjs` | browser compile | the shaped fixture export compiles for `wasm32-unknown-unknown` |
+| PF-1.3 | `node scripts/benchmark_e2e.mjs --browser chromium` | browser | small/medium/large shapes report 1153/4609/18433 visible entities and zero collisions |
+| PF-1.4 | same script, latency budgets | browser | each shape meets its explicit fixture/frame/layout p95 budget |
+| PF-1.5 | same script, WebGL | browser | the final dense frame draws a non-transparent pixel within the draw budget |
+| PF-1.6 | same script, JSON artifact | browser and host | the report contains raw iterations, budgets, browser/host environment and no NaN |
+| PF-1.7 | `.github/workflows/ci.yml`, `package.json` | CI | the reproducible performance gate runs in CI |
+| PF-1.8 | same browser script, page lifecycle | browser | the benchmark produces no uncaught error |
+| PF-1.9 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
