@@ -16,6 +16,20 @@ These pages are executable proof interfaces, not a separate TypeScript graph
 implementation and not a hosted MCP server.
 
 ## Prerequisites
+## Architecture
+
+The executable path stays inside the browser: the page calls platform
+adapters, the module Worker runs the Rust/WASM workbench and shared Core
+contracts, and PGlite persists committed data. The optional remote MCP
+endpoint is client-only.
+
+![Browser execution architecture](assets/browser-execution-architecture.svg)
+
+The tutorial itself distinguishes observation, required real actions, the
+isolated sandbox and clearly labelled simulation.
+
+![Interactive tutorial flow](assets/browser-tutorial-flow.svg)
+
 
 - Node.js 20 or later and npm.
 - Rust with the `wasm32-unknown-unknown` target. CI uses Rust 1.97.1.

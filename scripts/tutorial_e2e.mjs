@@ -43,6 +43,8 @@ async function main() {
     page.on("pageerror", (error) => errors.push(String(error)));
     await page.goto(`${origin}/tutorial.html`, { waitUntil: "load" });
     check("tutorial renders as HTML", await page.locator("h1").innerText() === "Interactive browser tutorial");
+    check("execution architecture diagram renders", await page.locator("#architecture-diagram").evaluate((image) => image.complete && image.naturalWidth > 0));
+    check("tutorial flow diagram renders", await page.locator("#tutorial-flow-diagram").evaluate((image) => image.complete && image.naturalWidth > 0));
     await page.locator("#next").click();
     await page.locator("#next").click();
     check("interactive step initially blocks Next", await page.locator("#next").isDisabled());

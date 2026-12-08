@@ -26,6 +26,7 @@ const MIME = {
   '.data': 'application/octet-stream',
   '.json': 'application/json',
   '.map': 'application/json',
+  '.svg': 'image/svg+xml',
   '.gz': 'application/gzip',
   '.d.ts': 'text/plain; charset=utf-8',
 }
