@@ -67,6 +67,18 @@ A skipped or unrun case is not a pass.
 | Browser delegation authority | 11 | 11 | 0 | 0 | PASS |
 | Executable sync messages | 11 | 11 | 0 | 0 | PASS |
 | Fragment bridge | 7 | 7 | 0 | 0 | PASS |
+| WebGL baseline | 8 | 8 | 0 | 0 | PASS |
+| Conversation and memory | 9 | 9 | 0 | 0 | PASS |
+| Selection and prefetch | 12 | 12 | 0 | 0 | PASS |
+| Dense local layout | 11 | 11 | 0 | 0 | PASS |
+| Accessible inspector | 10 | 10 | 0 | 0 | PASS |
+| Worker data runtime | 12 | 12 | 0 | 0 | PASS |
+| Browser durability | 11 | 11 | 0 | 0 | PASS |
+| Page durability | 5 | 5 | 0 | 0 | PASS |
+
+**Fine frozen batch: 171/171 (100%).** Coarse ADR completion is not yet
+claimed: the representative-target-hardware performance gate still requires
+an explicit budget and evidence on the selected machine.
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
 
@@ -920,6 +932,25 @@ reason has to be recorded.
 | PG-1.3 | `node scripts/page_durability_e2e.mjs --browser firefox` | browser | the same commit/reload/abrupt-reopen sequence passes in Firefox |
 | PG-1.4 | both browser runs, page lifecycle | browser | neither browser reports an uncaught page error |
 | PG-1.5 | `.github/workflows/ci.yml`, `package.json` | CI | both real-browser page durability commands run in CI |
+
+**Result: 5/5 PASS.** The baseline failed because the page durability
+driver did not exist.
+
+- PG-1.1 PASS in real Chromium and Firefox: after a clean close and actual
+  `page.reload()`, the same IndexedDB name returns the original node, event
+  sequence 1 and embedding.
+- PG-1.2 PASS in both browsers: after a second commit and `page.close()`
+  without a clean shutdown, a new page returns both groups and event
+  sequence 2.
+- PG-1.3 PASS: the same script completed against the actual Firefox
+  executable as well as Chromium; no browser was substituted.
+- PG-1.4 PASS: neither browser reported an uncaught page error.
+- PG-1.5 PASS: `test:page-durability` runs both browser commands in CI.
+
+This completes G4 at the page-lifetime scope tested here. It does not claim
+durability for an uncommitted transaction, OS crash, power loss, quota
+exhaustion or browser-storage eviction. `PLAYWRIGHT_EXECUTABLE_PATH` may
+select an already installed browser; CI uses its normal Playwright install.
 
 # What this goal does not claim
 
