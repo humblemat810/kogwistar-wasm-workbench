@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>WebGL benchmark</title></head>
+  <body>
+    <canvas id="canvas" width="800" height="600"></canvas>
+    <pre id="results">loading</pre>
+    <script type="module">
+      import { SHAPES, WARMUP_ITERATIONS, MEASURED_ITERATIONS } from "/benchmark_config.mjs";
+      const results = { pass: false, runs: [], config: { SHAPES, WARMUP_ITERATIONS, MEASURED_ITERATIONS } };
+      window.__BENCHMARK_RESULTS__ = results;
+      const worker = new Worker("/benchmark_worker.js", { type: "module" });
+      let current = null;
+      worker.onmessage = (event) => {
+        if (!current) return;
+        if (event.data.error) current.reject(new Error(event.data.error));
+        else current.resolve(event.data);
+        current = null;
+      };
+      worker.onerror = (event) => {
+        if (current) current.reject(new Error(event.message || "benchmark worker failed"));
+        current = null;
+      };
+      function execute(shape) {
+        return new Promise((resolve, reject) => {
+          current = { resolve, reject };
+          worker.postMessage({ shape, warmupIterations: WARMUP_ITERATIONS, measuredIterations: MEASURED_ITERATIONS });
+        });
+      }
+      const canvas = document.querySelector("#canvas");
+      const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true });
+      if (!gl) throw new Error("WebGL2 unavailable");
+      const program = gl.createProgram();
+      for (const [type, source] of [
+        [gl.VERTEX_SHADER, `#version 300 es
+in vec2 position;
+uniform vec2 offset;
+void main() { gl_Position = vec4(position + offset, 0.0, 1.0); }`],
+        [gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+out vec4 color;
+void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
+      ]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+      gl.useProgram(program);
+      const vertices = new Float32Array([-0.015, -0.015, 0.015, -0.015, 0.0, 0.015]);
+      const vertexArray = gl.createVertexArray();
+      gl.bindVertexArray(vertexArray);
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+      const position = gl.getAttribLocation(program, "position");
+      gl.enableVertexAttribArray(position);
+      gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+      const offsetLocation = gl.getUniformLocation(program, "offset");
+      function draw(frame) {
+        const started = performance.now();
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        let drawCalls = 0;
+        for (const entity of frame.entities) {
+          if (!entity.visible) continue;
+          const x = entity.screen_position[0] / canvas.width * 2.0 - 1.0;
+          const y = 1.0 - entity.screen_position[1] / canvas.height * 2.0;
+          gl.uniform2f(offsetLocation, x, y);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          drawCalls += 1;
+        }
+        const first = frame.entities[0];
+        const pixel = new Uint8Array(4);
+        gl.readPixels(Math.round(first.screen_position[0]), Math.round(canvas.height - first.screen_position[1]), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        return { drawMs: performance.now() - started, drawCalls, nonTransparentPixel: Array.from(pixel), glError: gl.getError() };
+      }
+      async function main() {
+        const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+        results.environment = {
+          userAgent: navigator.userAgent,
+          hardwareConcurrency: navigator.hardwareConcurrency,
+          deviceMemory: navigator.deviceMemory ?? null,
+          renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        };
+        for (const shape of SHAPES) {
+          console.log(`benchmark ${shape.name}: start`);
+          const outcome = await execute(shape);
+          const drawReport = draw(outcome.finalFrame);
+          console.log(`benchmark ${shape.name}: complete`);
+          results.runs.push({ shape, iterations: outcome.iterations, ...drawReport });
+        }
+        results.pass = true;
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        worker.terminate();
+      }
+      main().catch((error) => {
+        results.error = String(error && error.stack ? error.stack : error);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw error;
+      });
+    </script>
+  </body>
+</html>

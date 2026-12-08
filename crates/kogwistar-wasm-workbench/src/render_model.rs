@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The workbench camera.
 ///
@@ -577,6 +577,57 @@ fn count_remaining_collisions(frame: &RenderFrame, min_separation: f64) -> usize
     collisions
 }
 
+fn position_is_free(
+    grid: &BTreeMap<[i64; 2], Vec<[f64; 2]>>,
+    position: [f64; 2],
+    min_separation: f64,
+) -> bool {
+    let cell = [
+        (position[0] / min_separation).floor() as i64,
+        (position[1] / min_separation).floor() as i64,
+    ];
+    let limit = min_separation * min_separation;
+    for x in (cell[0] - 1)..=(cell[0] + 1) {
+        for y in (cell[1] - 1)..=(cell[1] + 1) {
+            if grid.get(&[x, y]).is_some_and(|others| {
+                others
+                    .iter()
+                    .any(|other| squared_distance(position, *other) < limit)
+            }) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn free_group_position(
+    center: [f64; 2],
+    columns: usize,
+    rows: usize,
+    next_slot: &mut usize,
+    grid: &mut BTreeMap<[i64; 2], Vec<[f64; 2]>>,
+    min_separation: f64,
+) -> [f64; 2] {
+    loop {
+        let column = *next_slot % columns;
+        let row = *next_slot / columns;
+        *next_slot += 1;
+        let position = [
+            center[0] + (column as f64 - (columns - 1) as f64 / 2.0) * min_separation,
+            center[1] + (row as f64 - (rows - 1) as f64 / 2.0) * min_separation,
+        ];
+        if position_is_free(grid, position, min_separation) {
+            let cell = [
+                (position[0] / min_separation).floor() as i64,
+                (position[1] / min_separation).floor() as i64,
+            ];
+            grid.entry(cell).or_default().push(position);
+            return position;
+        }
+    }
+}
+
 pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
     let mut layout = frame.clone();
     if !min_separation.is_finite() || min_separation <= 0.0 {
@@ -599,6 +650,15 @@ pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
     }
     let mut collision_groups = 0;
     let mut moved_entities = 0;
+    let mut placed = BTreeMap::<[i64; 2], Vec<[f64; 2]>>::new();
+    for indices in groups.values().filter(|indices| indices.len() == 1) {
+        let position = frame.entities[indices[0]].screen_position;
+        let cell = [
+            (position[0] / min_separation).floor() as i64,
+            (position[1] / min_separation).floor() as i64,
+        ];
+        placed.entry(cell).or_default().push(position);
+    }
     for (_, mut indices) in groups {
         if indices.len() < 2 {
             continue;
@@ -615,13 +675,16 @@ pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
         });
         let columns = (count as f64).sqrt().ceil() as usize;
         let rows = count.div_ceil(columns);
-        for (rank, index) in indices.into_iter().enumerate() {
-            let column = rank % columns;
-            let row = rank / columns;
-            layout.entities[index].screen_position = [
-                center[0] + (column as f64 - (columns - 1) as f64 / 2.0) * min_separation,
-                center[1] + (row as f64 - (rows - 1) as f64 / 2.0) * min_separation,
-            ];
+        let mut next_slot = 0;
+        for index in indices {
+            layout.entities[index].screen_position = free_group_position(
+                center,
+                columns,
+                rows,
+                &mut next_slot,
+                &mut placed,
+                min_separation,
+            );
         }
     }
     let remaining_collisions = count_remaining_collisions(&layout, min_separation);
@@ -634,18 +697,28 @@ pub fn local_layout(frame: &RenderFrame, min_separation: f64) -> LocalLayout {
 }
 
 pub fn dense_region_payload() -> Value {
-    const NODE_COUNT: usize = 128;
-    const EDGES_PER_NODE: usize = 8;
-    let nodes: Vec<Value> = (0..NODE_COUNT)
+    dense_region_payload_with_shape(128, 8, 5)
+}
+
+pub fn dense_region_payload_with_shape(
+    node_count: usize,
+    edges_per_node: usize,
+    hyperedge_participants: usize,
+) -> Value {
+    assert!(
+        node_count >= 3,
+        "a dense fixture needs at least three nodes"
+    );
+    let nodes: Vec<Value> = (0..node_count)
         .map(|index| {
             let id = format!("node-{index:04}");
             serde_json::json!({"id": id, "label": id})
         })
         .collect();
-    let mut edges = Vec::with_capacity(NODE_COUNT * EDGES_PER_NODE + 1);
-    for source in 0..NODE_COUNT {
-        for offset in 1..=EDGES_PER_NODE {
-            let target = (source + offset) % NODE_COUNT;
+    let mut edges = Vec::with_capacity(node_count * edges_per_node + 1);
+    for source in 0..node_count {
+        for offset in 1..=edges_per_node {
+            let target = (source + offset) % node_count;
             let source_id = format!("node-{source:04}");
             let target_id = format!("node-{target:04}");
             edges.push(serde_json::json!({
@@ -656,11 +729,19 @@ pub fn dense_region_payload() -> Value {
             }));
         }
     }
+    let participant_count = hyperedge_participants.max(3).min(node_count);
+    let source_count = participant_count / 2;
+    let source_ids: Vec<String> = (0..source_count)
+        .map(|index| format!("node-{index:04}"))
+        .collect();
+    let target_ids: Vec<String> = (source_count..participant_count)
+        .map(|index| format!("node-{index:04}"))
+        .collect();
     edges.push(serde_json::json!({
         "id": "hyperedge-hub",
         "label": "Hyperedge hub",
-        "source_ids": ["node-0000", "node-0001"],
-        "target_ids": ["node-0002", "node-0003", "node-0004"],
+        "source_ids": source_ids,
+        "target_ids": target_ids,
     }));
     serde_json::json!({"nodes": nodes, "edges": edges})
 }
@@ -669,12 +750,13 @@ pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> Re
     let camera = Camera::new(viewport, zoom);
     let entities = build_render_entities(region_payload);
     let lod = LodLevel::for_zoom(camera.zoom);
-    let boundary_entities = entities.clone();
+    let boundary_entities: BTreeSet<String> = entities
+        .iter()
+        .filter(|entity| entity.is_edge && !entity.visible)
+        .map(|entity| entity.id.clone())
+        .collect();
     let (entities, hubs, _) = apply_camera(entities, &camera, &mut |entity| {
-        boundary_entities
-            .iter()
-            .find(|candidate| candidate.id == entity.id)
-            .is_some_and(|candidate| candidate.is_edge && !candidate.visible)
+        boundary_entities.contains(entity.id.as_str())
     });
     let frame_entities = entities
         .iter()
@@ -937,6 +1019,26 @@ mod tests {
     }
 
     #[test]
+    fn a_local_layout_separates_adjacent_collision_groups() {
+        let frame = layout_frame(
+            vec![
+                layout_entity("a", [400.0, 300.0], true),
+                layout_entity("b", [400.5, 300.5], true),
+                layout_entity("c", [410.0, 300.0], true),
+                layout_entity("d", [410.5, 300.5], true),
+            ],
+            Vec::new(),
+        );
+        let layout = local_layout(&frame, 10.0);
+        assert_eq!(layout.remaining_collisions, Some(0));
+        for (index, entity) in layout.frame.entities.iter().enumerate() {
+            for other in layout.frame.entities.iter().skip(index + 1) {
+                assert!(squared_distance(entity.screen_position, other.screen_position) >= 100.0);
+            }
+        }
+    }
+
+    #[test]
     fn the_dense_fixture_is_deterministic_and_has_high_degree_hubs() {
         let first = dense_region_payload();
         let second = dense_region_payload();
@@ -963,6 +1065,21 @@ mod tests {
                 + edge["target_ids"].as_array().map_or(0, Vec::len)
                 >= 3
         }));
+    }
+
+    #[test]
+    fn the_dense_fixture_shape_scales_and_preserves_hyperedge_participants() {
+        let payload = dense_region_payload_with_shape(16, 4, 7);
+        assert_eq!(payload["nodes"].as_array().expect("nodes").len(), 16);
+        let edges = payload["edges"].as_array().expect("edges");
+        assert_eq!(edges.len(), 65);
+        let hyperedge = edges.last().expect("hyperedge");
+        assert_eq!(hyperedge["id"], "hyperedge-hub");
+        assert_eq!(
+            hyperedge["source_ids"].as_array().map_or(0, Vec::len)
+                + hyperedge["target_ids"].as_array().map_or(0, Vec::len),
+            7,
+        );
     }
 
     #[test]

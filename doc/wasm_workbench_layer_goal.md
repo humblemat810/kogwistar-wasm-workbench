@@ -75,10 +75,10 @@ A skipped or unrun case is not a pass.
 | Worker data runtime | 12 | 12 | 0 | 0 | PASS |
 | Browser durability | 11 | 11 | 0 | 0 | PASS |
 | Page durability | 5 | 5 | 0 | 0 | PASS |
+| Performance gate | 9 | 9 | 0 | 0 | PASS |
 
-**Fine frozen batch: 171/171 (100%).** Coarse ADR completion is not yet
-claimed: the representative-target-hardware performance gate still requires
-an explicit budget and evidence on the selected machine.
+**Fine frozen batch: 180/180 (100%).** Coarse completion is evaluated
+separately against the acceptance dimensions and native-only limitations.
 
 **Fragment bridge result.** 7 of 7 frozen cases pass.
 
@@ -952,14 +952,97 @@ durability for an uncommitted transaction, OS crash, power loss, quota
 exhaustion or browser-storage eviction. `PLAYWRIGHT_EXECUTABLE_PATH` may
 select an already installed browser; CI uses its normal Playwright install.
 
+# Nineteenth slice: reproducible performance gate
+
+ADR-WBW phase 3 exit gate: profile WebGL before WebGPU on representative
+dense fixtures. Three Rust-generated shapes run through the real Worker and
+WebGL path with one warmup and three measured iterations. The gate uses
+explicit per-shape p95 budgets on the current debug-WASM target class; it
+does not claim a hardware-independent threshold or million-node scalability.
+
+The slice is frozen here before implementation. A later test may be added
+only for a reproduced regression or an approved contract change, and the
+reason has to be recorded.
+
+
+| # | Selector | Target | Assertion |
+|---|----------|--------|------------|
+| PF-1.1 | `cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::the_dense_fixture_shape_scales_and_preserves_hyperedge_participants` | native | the fixture scales and preserves the requested hyperedge participant count |
+| PF-1.2 | `node scripts/build-wasm.mjs` | browser compile | the shaped fixture export compiles for `wasm32-unknown-unknown` |
+| PF-1.3 | `node scripts/benchmark_e2e.mjs --browser chromium` | browser | small/medium/large shapes report 1153/4609/18433 visible entities and zero collisions |
+| PF-1.4 | same script, latency budgets | browser | each shape meets its explicit fixture/frame/layout p95 budget |
+| PF-1.5 | same script, WebGL | browser | the final dense frame draws a non-transparent pixel within the draw budget |
+| PF-1.6 | same script, JSON artifact | browser and host | the report contains raw iterations, budgets, browser/host environment and no NaN |
+| PF-1.7 | `.github/workflows/ci.yml`, `package.json` | CI | the reproducible performance gate runs in CI |
+| PF-1.8 | same browser script, page lifecycle | browser | the benchmark produces no uncaught error |
+| PF-1.9 | `cargo clippy --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --all-targets --locked -- -D warnings` | native | no lint findings |
+
+**Result: 9/9 PASS.** The shaped-fixture baseline failed before
+implementation. The first medium run then exposed 67 inter-group collisions;
+the adjacent-group regression test reproduced the bug, and the layout now
+uses globally occupied grid slots with a forward-only cursor. The render
+boundary lookup changed from linear search per entity to a `BTreeSet`,
+avoiding an avoidable O(n^2) path.
+
+- PF-1.1 and PF-1.2 PASS: shaped fixtures preserve hyperedge participants and
+  compile for the browser.
+- PF-1.3 PASS: small/medium/large report exactly 1153/4609/18433 visible
+  entities and zero remaining collisions in every measured iteration.
+- PF-1.4 PASS: small fixture/frame/layout p95 is 68.8/142.2/164.9 ms, medium
+  is 231.0/510.9/737.6 ms, and large is 849.6/1832.1/2913.8 ms, all within
+  the frozen budgets.
+- PF-1.5 PASS: actual WebGL draws produce a non-transparent pixel; draw times
+  are 71.8/153.4/576.2 ms and remain within budget.
+- PF-1.6 PASS: `artifacts/wasm-workbench-benchmark.json` contains all raw
+  iterations, p95 values, budgets, host and browser environment. The selected
+  host is an i7-11800H with 16 logical CPUs and 64 GB RAM; the renderer is
+  SwiftShader. No NaN is accepted.
+- PF-1.7 through PF-1.9 PASS: the benchmark runs in CI, has no page error and
+  has no Clippy findings. The complete workbench lib batch passes 76/76.
+- Reproduce with `npm run test:benchmark`; the artifact directory is ignored
+  so machine-specific output cannot be committed accidentally.
+
+This passes the representative performance gate for the documented
+debug-WASM Worker/WebGL target class. It is not a million-node or
+hardware-independent scalability claim.
+# Completion audit
+
+The fine batch is 180/180. The coarse acceptance dimensions have the
+following independent evidence; a compile result is not used as a browser
+runtime claim.
+
+- G1/G2/G10: `npm run test:parity` passes 45 native checks and
+  `npm run test:audit` passes the same 45 checks in Chromium, with identical
+  outcomes. Contracts, event replay, delegation, revision, memory, PGlite and
+  agent orchestration are covered.
+- G3/G4/G5/G6/G7/G8: the cited real-browser proofs cover execution, clean and
+  abrupt page recovery, rollback without a partial write/event, delegated
+  authority, vector/event evidence and agent workflow/checkpoint behavior.
+- G9: no shared Core trait was edited or lost a `Send`/`Sync` bound. Browser
+  JavaScript values remain behind the local transport task.
+- Browser compilation and WASI are separate: all eight Core domain packages
+  (`contracts`, `runtime`, `store`, `store-memory`, `store-sql`,
+  `store-pglite`, `engine`, `agent`) pass `cargo check` for both
+  `wasm32-unknown-unknown` and `wasm32-wasip1`. No WASI runtime was executed.
+- MCP: ADR-WBW-005 is accepted; the browser is a client and the local runtime
+  uses PGlite directly. No browser-hosted MCP server is claimed.
+- Performance: the documented three-shape WebGL gate passes on the selected
+  host and in CI. The report is reproducible and is not universal scalability
+  evidence.
+
+Remaining limitations are explicit: PGlite uses id-ordered vector fallback,
+not pgvector ranking; million-node graphs, OS/power-loss durability, browser
+MCP hosting, WASI runtime execution and native-only Postgres/Chroma/axum/
+CPython paths are outside the completed browser proof.
+
 # What this goal does not claim
 
 - It does not claim a browser-hosted MCP server. The browser cannot listen on
   a TCP socket; the transport decision is Phase 4 in the ADR pack.
 - It does not claim a WASI runtime. WASI is compile-checked separately and is
   never inferred from the browser.
-- It does not claim the final representative-target-hardware performance
-  gate.
+- It does not claim million-node scalability or a hardware-independent
+  performance threshold; the benchmark names its target class and budgets.
 - It does not claim the native-only capabilities: the Postgres store, the
   Chroma store in its current trait shape, the axum API and the CPython
   bridge.

@@ -136,6 +136,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:page-durability -- --browser firefox
 
+      - name: Verify the WebGL performance gate
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:benchmark
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright
