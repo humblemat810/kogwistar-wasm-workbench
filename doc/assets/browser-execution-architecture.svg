@@ -45,7 +45,8 @@
 <text x="185" y="549" class="label">Remote MCP endpoint</text>
 <text x="185" y="576" class="small">Optional · browser is client</text>
 <text x="185" y="600" class="small">No browser-hosted server</text>
-<path d="M180 510 V270" class="dash"/>
+<path d="M310 510 H390 V248" class="dash"/>
 <rect x="60" y="675" width="940" height="48" rx="14" fill="#eef2ff"/>
 <text x="82" y="706" class="note">No Python process · no TCP database · no TypeScript graph semantics · native Send/Sync preserved</text>
 </svg>
+
