@@ -50,6 +50,7 @@ async function main() {
     check("real PGlite sandbox is embedded", Boolean(app));
     await app.locator("#loadBtn").click();
     await app.waitForFunction(() => !document.querySelector("#bindBtn").disabled, null, { timeout: 60000 });
+    await app.waitForFunction(() => document.querySelector("#bindBtn").classList.contains("tutorial-spotlight-target"));
     check("spotlight follows the next real control", await app.locator("#bindBtn").evaluate((element) => element.classList.contains("tutorial-spotlight-target")));
     await app.locator("#bindBtn").click();
     await page.waitForFunction(() => !document.querySelector("#next").disabled);
