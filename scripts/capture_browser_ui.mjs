@@ -46,8 +46,10 @@ async function main() {
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 1200 }, deviceScaleFactor: 1 })).newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
-    await page.goto(`${origin}/webgl_test.html`, { waitUntil: "load" });
+    await page.goto(`${origin}/webgl_test.html?graph=1`, { waitUntil: "load" });
     await page.waitForFunction(() => window.__WEBGL_RESULTS__?.pass === true, null, { timeout: 60000 });
+    const graphScreenshot = join(assets, "browser-webgl-hypergraph.png");
+    await page.screenshot({ path: graphScreenshot, fullPage: false });
     await page.locator("#accessible-entities button[data-entity-id=alpha]").click();
     await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.kind === "entity");
     const entityScreenshot = join(assets, "browser-workbench-entity-inspector.png");
@@ -69,6 +71,7 @@ async function main() {
     await page.screenshot({ path: pgliteScreenshot, fullPage: false });
     if (errors.length) throw new Error(errors.join(" | "));
     console.log(`captured ${entityScreenshot}`);
+    console.log(`captured ${graphScreenshot}`);
     console.log(`captured ${hubScreenshot}`);
     console.log(`captured ${pgliteScreenshot}`);
   } finally {
