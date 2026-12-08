@@ -121,6 +121,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:webgl
 
+      - name: Verify the WebGL hypergraph render frame
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:webgl-graph
+
       - name: Verify the Worker data runtime
         env:
           PLAYWRIGHT_MODULE: playwright

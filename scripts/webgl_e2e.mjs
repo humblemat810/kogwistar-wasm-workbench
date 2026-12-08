@@ -63,6 +63,7 @@ function check(name, condition, detail) {
 }
 
 async function main() {
+  const graphMode = process.argv.includes("--graph");
   const requested = process.argv.includes("--browser")
     ? process.argv[process.argv.indexOf("--browser") + 1]
     : "chromium";
@@ -70,7 +71,7 @@ async function main() {
   const server = createServer(serve);
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address();
-  const url = `http://127.0.0.1:${port}/webgl_test.html`;
+  const url = `http://127.0.0.1:${port}/webgl_test.html${graphMode ? "?graph=1" : ""}`;
   const browser = await playwright[requested].launch();
   try {
     const page = await (await browser.newContext()).newPage();
@@ -94,9 +95,13 @@ async function main() {
     await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.hub?.kind === "hub");
     const results = await page.evaluate(() => window.__WEBGL_RESULTS__);
 
-    check("WG-1.4: WebGL consumes the Rust frame", results.frames.individual.entities.length === 3, JSON.stringify(results.frames));
+    const expectedEntities = graphMode ? 5 : 3;
+    const expectedAccessibleIds = graphMode
+      ? ["alpha", "beta", "edge-alpha-beta", "hyperedge-context", "zeta"]
+      : ["alpha", "beta", "zeta"];
+    check("WG-1.4: WebGL consumes the Rust frame", results.frames.individual.entities.length === expectedEntities, JSON.stringify(results.frames));
     check("WG-1.5: WebGL draws a non-transparent pixel", results.nonTransparentPixel?.[3] > 0, JSON.stringify(results.nonTransparentPixel));
-    check("WG-1.6: frame metadata is recorded", results.frames.individual.draw_calls === 3 && results.frames.hub.hubs.length > 0, JSON.stringify(results.frames));
+    check("WG-1.6: frame metadata is recorded", results.frames.individual.draw_calls === expectedEntities && results.frames.hub.hubs.length > 0, JSON.stringify(results.frames));
     check("WG-1.7: WebGL renderer is reported", typeof results.renderer === "string" && results.renderer.length > 0, results.renderer);
     check("WG-1.8: page lifecycle has no errors", errors.length === 0, errors.join(" | "));
     check(
@@ -134,7 +139,7 @@ async function main() {
     check(
       "AX-1.6: accessible DOM follows Rust order",
       JSON.stringify(accessibleEntityIds) === JSON.stringify(results.accessible?.entityIds)
-        && JSON.stringify(accessibleEntityIds) === JSON.stringify(["alpha", "beta", "zeta"]),
+        && JSON.stringify(accessibleEntityIds) === JSON.stringify(expectedAccessibleIds),
       JSON.stringify({ accessibleEntityIds, rust: results.accessible }),
     );
     const alphaFrame = results.frames.individual.entities.find((entity) => entity.id === "alpha");
@@ -152,12 +157,32 @@ async function main() {
       JSON.stringify(results.inspection.hub),
     );
     check("AX-1.9: accessible interactions have no errors", errors.length === 0, errors.join(" | "));
+    if (graphMode) {
+      check(
+        "WG-2.1: Rust resolves binary and hyperedge geometry",
+        results.frames.individual.edges.length === 2
+          && results.edgeGeometry?.binary === 1
+          && results.edgeGeometry?.hyperedges === 1
+          && results.edgeGeometry?.spokes === 4,
+        JSON.stringify(results.edgeGeometry),
+      );
+      check(
+        "WG-2.2: WebGL uses four instanced draw calls",
+        results.gpuDrawCalls === 4 && results.drawCalls === 9,
+        JSON.stringify({ gpu: results.gpuDrawCalls, primitives: results.drawCalls }),
+      );
+      check(
+        "WG-2.3: graph mode completes every parity flag",
+        results.graphMode === true && Object.values(results.flags).every(Boolean),
+        JSON.stringify(results.flags),
+      );
+    }
   } finally {
     await browser.close();
     server.close();
   }
   if (failures.length) process.exit(1);
-  console.log("\nWebGL baseline passed");
+  console.log(graphMode ? "\nWebGL graph baseline passed" : "\nWebGL baseline passed");
 }
 
 main().catch((error) => {

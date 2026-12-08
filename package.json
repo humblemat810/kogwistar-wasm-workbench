@@ -10,6 +10,7 @@
     "serve": "node scripts/serve.mjs",
     "test:browser": "node scripts/proof_e2e.mjs",
     "test:webgl": "node scripts/webgl_e2e.mjs",
+    "test:webgl-graph": "node scripts/webgl_e2e.mjs --graph",
     "test:data-runtime": "node scripts/data_runtime_e2e.mjs",
     "test:durability": "node scripts/durability_e2e.mjs",
     "test:page-durability": "node scripts/page_durability_e2e.mjs",

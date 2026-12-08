@@ -76,14 +76,18 @@ actual guided page with progress, keyboard-accessible steps and a spotlight.
 ![Interactive tutorial with a spotlight and real sandbox](assets/browser-interactive-tutorial.png)
 
 
-Open <http://127.0.0.1:8000/webgl_test.html> and wait for the small blue
-triangle and the accessible lists to appear.
+Open <http://127.0.0.1:8000/webgl_test.html?graph=1> and wait for the blue
+nodes, the gray binary edge, the orange hyperedge and accessible lists.
+The hyperedge includes the binary edge itself as a participant, so the display
+demonstrates an edge connecting another edge rather than only node-to-node lines.
+
+![Instanced WebGL hypergraph with an edge participating in a hyperedge](assets/browser-webgl-hypergraph.png)
 
 1. **Accessible entities** lists Alpha, Beta and Zeta in Rust-sorted order.
 2. Select **Alpha (alpha)**. The inspector shows the exact Core record,
    including `provenance.source: browser-fixture` and `acl: [reader]`.
-3. Select **Hub 0,0 (3)**. The inspector reports the hub cell, all three
-   member IDs and `count: 3`; it does not invent a new graph node.
+3. Select **Hub 0,0 (5)**. The inspector reports the hub cell, all five
+   member IDs and `count: 5`; it does not invent a new graph node.
 4. The diagnostics below the inspector record the Rust selection, prefetch,
    Worker layout and WebGL checks. The dense layout runs in a module Worker,
    not on the page thread.
