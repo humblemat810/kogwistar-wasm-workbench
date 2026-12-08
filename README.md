@@ -47,6 +47,7 @@ npm run test:audit                # the native/browser parity gate
 
 ## Documentation
 
+- `doc/tutorial_browser_ui.md` — browser UI steps with real screenshots.
 - `doc/Kogwistar_Wasm_Workbench_ADR_Pack.md` — the decisions and the phases.
 - `doc/browser_sync_protocol.md` — the single-writer browser sync protocol.
 - `doc/wasm_workbench_layer_goal.md` — the goal this layer has to satisfy.
