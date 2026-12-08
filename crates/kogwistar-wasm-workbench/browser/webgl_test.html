@@ -13,6 +13,7 @@
     <main>
       <h1>WebGL render frame</h1>
       <canvas id="canvas" width="800" height="600"></canvas>
+      <p id="graph-legend" hidden>Blue: nodes · gray: binary edge · orange: hyperedge centre and spokes</p>
       <section aria-label="Accessible graph">
         <h2>Accessible entities</h2>
         <ul id="accessible-entities"></ul>
@@ -26,13 +27,23 @@
     <script type="module">
       import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
 
+      const graphMode = new URLSearchParams(window.location.search).has("graph");
+      document.querySelector("#graph-legend").hidden = !graphMode;
       const payload = {
         nodes: [
           { id: "alpha", label: "Alpha", provenance: { source: "browser-fixture" }, acl: ["reader"] },
           { id: "beta", label: "Beta" },
           { id: "zeta", label: "Zeta" },
         ],
-        edges: [],
+        edges: graphMode ? [
+          { id: "edge-alpha-beta", label: "Alpha to Beta", source_ids: ["alpha"], target_ids: ["beta"] },
+          {
+            id: "hyperedge-context",
+            label: "Context hyperedge",
+            source_ids: ["alpha", "edge-alpha-beta"],
+            target_ids: ["beta", "zeta"],
+          },
+        ] : [],
       };
       const results = { pass: false, glError: 0 };
 
@@ -45,9 +56,12 @@
       async function main() {
         await init();
         const wasm = wasmModule;
-        const individual = JSON.parse(await wasm.render_frame_json(
-          JSON.stringify(payload), 800, 600, 1,
+        const individualFrame = JSON.parse(await wasm.render_frame_json(
+          JSON.stringify(payload), 800, 600, graphMode ? 240 : 1,
         ));
+        const individual = graphMode
+          ? JSON.parse(await wasm.local_layout_json(JSON.stringify(individualFrame), 80)).frame
+          : individualFrame;
         const hub = JSON.parse(await wasm.render_frame_json(
           JSON.stringify(payload), 800, 600, 0.2,
         ));
@@ -149,51 +163,121 @@
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        const program = gl.createProgram();
-        for (const [type, source] of [
-          [gl.VERTEX_SHADER, `#version 300 es
-in vec2 position;
-uniform vec2 offset;
-void main() { gl_Position = vec4(position + offset, 0.0, 1.0); }`],
-          [gl.FRAGMENT_SHADER, `#version 300 es
-precision highp float;
-out vec4 color;
-void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
-        ]) {
-          const shader = gl.createShader(type);
-          gl.shaderSource(shader, source);
-          gl.compileShader(shader);
-          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-            fail(gl.getShaderInfoLog(shader));
+        const drawStarted = performance.now();
+        const createProgram = (vertexSource, fragmentSource) => {
+          const program = gl.createProgram();
+          for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(shader));
+            gl.attachShader(program, shader);
           }
-          gl.attachShader(program, shader);
-        }
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-          fail(gl.getProgramInfoLog(program));
-        }
-        gl.useProgram(program);
-        const vertices = new Float32Array([-0.015, -0.015, 0.015, -0.015, 0.0, 0.015]);
-        const vertexArray = gl.createVertexArray();
-        gl.bindVertexArray(vertexArray);
-        const buffer = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-        const position = gl.getAttribLocation(program, "position");
+          gl.linkProgram(program);
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(program));
+          return program;
+        };
+        const fragmentSource = `#version 300 es
+precision highp float;
+in vec3 instanceColor;
+out vec4 color;
+void main() { color = vec4(instanceColor, 1.0); }`;
+        const nodeProgram = createProgram(`#version 300 es
+in vec2 position;
+in vec2 offset;
+in vec3 color;
+out vec3 instanceColor;
+void main() {
+  gl_Position = vec4(position + offset, 0.0, 1.0);
+  instanceColor = color;
+}`, fragmentSource);
+        const edgeProgram = createProgram(`#version 300 es
+in vec2 start;
+in vec2 end;
+in vec3 color;
+out vec3 instanceColor;
+void main() {
+  gl_Position = vec4(gl_VertexID == 0 ? start : end, 0.0, 1.0);
+  instanceColor = color;
+}`, fragmentSource);
+        const nodeVao = gl.createVertexArray();
+        gl.bindVertexArray(nodeVao);
+        const triangle = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, triangle);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.015, -0.015, 0.015, -0.015, 0.0, 0.015]), gl.STATIC_DRAW);
+        const position = gl.getAttribLocation(nodeProgram, "position");
         gl.enableVertexAttribArray(position);
         gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-
-        const drawStarted = performance.now();
-        let drawCalls = 0;
-        for (const entity of individual.entities) {
-          if (!entity.visible) continue;
-          const x = entity.screen_position[0] / canvas.width * 2.0 - 1.0;
-          const y = 1.0 - entity.screen_position[1] / canvas.height * 2.0;
-          const offsetLocation = gl.getUniformLocation(program, "offset");
-          gl.uniform2f(offsetLocation, x, y);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-          drawCalls += 1;
-        }
+        const instancedAttribute = (program, name, size) => {
+          const buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          const location = gl.getAttribLocation(program, name);
+          gl.enableVertexAttribArray(location);
+          gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribDivisor(location, 1);
+          return buffer;
+        };
+        const upload = (buffer, values) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(values), gl.STATIC_DRAW);
+        };
+        const nodeOffset = instancedAttribute(nodeProgram, "offset", 2);
+        const nodeColor = instancedAttribute(nodeProgram, "color", 3);
+        const toClip = (screen) => [
+          screen[0] / canvas.width * 2.0 - 1.0,
+          1.0 - screen[1] / canvas.height * 2.0,
+        ];
+        let gpuDrawCalls = 0;
+        const drawNodes = (entities, color) => {
+          if (!entities.length) return;
+          const offsets = [];
+          const colors = [];
+          for (const entity of entities) {
+            offsets.push(...toClip(entity.screen_position ?? entity.center));
+            colors.push(...color);
+          }
+          gl.useProgram(nodeProgram);
+          gl.bindVertexArray(nodeVao);
+          upload(nodeOffset, offsets);
+          upload(nodeColor, colors);
+          gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, entities.length);
+          gpuDrawCalls += 1;
+        };
+        const edgeVao = gl.createVertexArray();
+        gl.bindVertexArray(edgeVao);
+        const edgeStart = instancedAttribute(edgeProgram, "start", 2);
+        const edgeEnd = instancedAttribute(edgeProgram, "end", 2);
+        const edgeColor = instancedAttribute(edgeProgram, "color", 3);
+        const drawEdges = (segments, color) => {
+          if (!segments.length) return;
+          const starts = [];
+          const ends = [];
+          const colors = [];
+          for (const segment of segments) {
+            starts.push(...toClip(segment.start));
+            ends.push(...toClip(segment.end));
+            colors.push(...color);
+          }
+          gl.useProgram(edgeProgram);
+          gl.bindVertexArray(edgeVao);
+          upload(edgeStart, starts);
+          upload(edgeEnd, ends);
+          upload(edgeColor, colors);
+          gl.drawArraysInstanced(gl.LINES, 0, 2, segments.length);
+          gpuDrawCalls += 1;
+        };
+        const nodeEntities = individual.entities.filter((entity) => entity.visible && !entity.is_edge);
+        const binaryEdges = individual.edges.filter((edge) => edge.visible && !edge.is_hyperedge);
+        const hyperedges = individual.edges.filter((edge) => edge.visible && edge.is_hyperedge);
+        const spokes = hyperedges.flatMap((edge) => edge.endpoint_positions.map((endpoint) => ({
+          start: edge.center,
+          end: endpoint,
+        })));
+        drawNodes(nodeEntities, [0.2, 0.6, 1.0]);
+        drawEdges(binaryEdges, [0.45, 0.45, 0.55]);
+        drawEdges(spokes, [0.95, 0.55, 0.1]);
+        drawNodes(hyperedges, [0.95, 0.55, 0.1]);
+        const drawCalls = nodeEntities.length + binaryEdges.length + spokes.length + hyperedges.length;
         profile.drawMs = performance.now() - drawStarted;
 
         const first = individual.entities[0];
@@ -204,6 +288,9 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
           1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel,
         );
         results.frames = { individual, hub };
+        results.graphMode = graphMode;
+        results.gpuDrawCalls = gpuDrawCalls;
+        results.edgeGeometry = { binary: binaryEdges.length, hyperedges: hyperedges.length, spokes: spokes.length };
         results.selection = { entity: entitySelection, hub: hubSelection };
         results.prefetch = prefetch;
         results.dense = { ...dense, worker: workerResult.worker };
@@ -212,15 +299,20 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
         results.drawCalls = drawCalls;
         results.nonTransparentPixel = Array.from(pixel);
         results.glError = gl.getError();
+        const expectedEntities = graphMode ? 5 : 3;
+        const expectedPrimitives = graphMode ? 9 : 3;
+        const expectedAccessibleIds = graphMode
+          ? "alpha,beta,edge-alpha-beta,hyperedge-context,zeta"
+          : "alpha,beta,zeta";
         results.flags = {
-          entities: individual.entities.length === 3,
-          frameDrawCalls: individual.draw_calls === 3,
+          entities: individual.entities.length === expectedEntities,
+          frameDrawCalls: individual.draw_calls === expectedEntities,
           hubs: hub.hubs.length > 0,
-          drawCalls: drawCalls === 3,
+          drawCalls: drawCalls === expectedPrimitives,
           pixel: pixel[3] > 0,
           glError: results.glError === gl.NO_ERROR,
           selectionEntity: entitySelection?.kind === "entity",
-          selectionHub: hubSelection?.kind === "hub" && hubSelection.ids.length === 3,
+          selectionHub: hubSelection?.kind === "hub" && hubSelection.ids.length === expectedEntities,
           prefetchOrder: prefetch.regions?.[0]?.lower?.[0] === 30 && prefetch.regions?.[1]?.lower?.[0] === 10,
           prefetchSkipsCache: prefetch.skipped?.length === 1,
           denseFixture: dense.nodeCount === 128 && dense.edgeCount === 1025,
@@ -230,8 +322,11 @@ void main() { color = vec4(0.2, 0.6, 1.0, 1.0); }`],
             && profile.payloadBytes > 0
             && ["fixtureMs", "frameMs", "layoutMs", "drawMs"].every((key) => Number.isFinite(profile[key]))
             && typeof profile.renderer === "string",
-          accessibleLists: results.accessible.entityIds.join(",") === "alpha,beta,zeta"
+          accessibleLists: results.accessible.entityIds.join(",") === expectedAccessibleIds
             && results.accessible.hubCells.length === 1,
+          graphEdges: !graphMode || (
+            binaryEdges.length === 1 && hyperedges.length === 1 && spokes.length === 4 && gpuDrawCalls === 4
+          ),
         };
         results.pass = Object.values(results.flags).every(Boolean);
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
