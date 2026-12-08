@@ -101,6 +101,11 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:browser
 
+      - name: Verify the interactive tutorial
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:tutorial
+
       - name: Verify the HTMX fragment bridge
         env:
           PLAYWRIGHT_MODULE: playwright

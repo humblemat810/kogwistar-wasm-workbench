@@ -6,7 +6,7 @@
 <style>
 body { font-family: system-ui, sans-serif; margin: 2rem; }
 button { margin-right: .5rem; padding: .4rem .8rem; }
-#results div { font-family: ui-monospace, monospace; margin-top: .25rem; }
+#results div { font-family: ui-monospace, monospace; margin-top: .25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 #results div.pass { color: #137333; }
 #results div.fail { color: #b3261e; }
 </style>
@@ -36,6 +36,19 @@ function log(msg, type) {
   div.className = type || "info";
   div.textContent = msg;
   resultsEl.appendChild(div);
+}
+
+function normalizeWasmValue(value) {
+  if (value instanceof Map) {
+    return Object.fromEntries([...value.entries()].map(([key, item]) => [key, normalizeWasmValue(item)]));
+  }
+  if (Array.isArray(value)) return value.map(normalizeWasmValue);
+  if (value && typeof value === "object") {
+    const privateNumber = value["$serde_json::private::Number"];
+    if (privateNumber !== undefined) return Number(privateNumber);
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeWasmValue(item)]));
+  }
+  return value;
 }
 
 async function initDb() {
@@ -203,7 +216,7 @@ bindBtn.addEventListener("click", async () => {
 workloadBtn.addEventListener("click", async () => {
   try {
     const result = await wasmModule.run_workflow_graph_workload("pglite_poc");
-    log("Workload result: " + JSON.stringify(result), "pass");
+    log("Workload result: " + JSON.stringify(normalizeWasmValue(result)), "pass");
   } catch (err) {
     log("Workload error: " + err, "fail");
   }

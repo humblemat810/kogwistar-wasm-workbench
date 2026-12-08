@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+<title id="title">Kogwistar browser execution architecture</title>
+<desc id="desc">The page uses JavaScript adapters to call the Rust WebAssembly worker, which uses shared Core contracts and PGlite persisted in IndexedDB. Native audit compares the same scenarios. A remote MCP endpoint is optional and client-only.</desc>
+<defs>
+<marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#3157c8"/></marker>
+<marker id="arrow-dash" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7a8496"/></marker>
+<linearGradient id="worker" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e7edff"/><stop offset="1" stop-color="#cbd8ff"/></linearGradient>
+</defs>
+<style>
+.title{font:700 30px system-ui;fill:#172033}.subtitle{font:16px system-ui;fill:#5b6474}.box{stroke-width:2;rx:16}.label{font:700 20px system-ui;fill:#172033;text-anchor:middle}.small{font:15px system-ui;fill:#5b6474;text-anchor:middle}.arrow{fill:none;stroke:#3157c8;stroke-width:3;marker-end:url(#arrow)}.dash{fill:none;stroke:#7a8496;stroke-width:2.5;stroke-dasharray:8 7;marker-end:url(#arrow-dash)}.note{font:700 16px system-ui;fill:#27439c}.tiny{font:14px system-ui;fill:#5b6474}
+</style>
+<rect width="1200" height="760" fill="#f7f9fd"/>
+<text x="60" y="58" class="title">Browser execution architecture</text>
+<text x="60" y="86" class="subtitle">Solid arrows are the executable path. Dashed arrows are optional integrations or comparisons.</text>
+<rect x="60" y="130" width="240" height="118" class="box" fill="#ffffff" stroke="#3157c8"/>
+<text x="180" y="169" class="label">Browser page</text>
+<text x="180" y="196" class="small">Tutorial · DOM · WebGL</text>
+<text x="180" y="220" class="small">Accessible inspector</text>
+<rect x="390" y="130" width="240" height="118" class="box" fill="#fff7e3" stroke="#d58b00"/>
+<text x="510" y="169" class="label">JS platform adapters</text>
+<text x="510" y="196" class="small">Worker messages · fetch</text>
+<text x="510" y="220" class="small">Configuration · identity</text>
+<rect x="720" y="130" width="280" height="118" class="box" fill="url(#worker)" stroke="#3157c8"/>
+<text x="860" y="169" class="label">Module Worker</text>
+<text x="860" y="196" class="small">Rust → WebAssembly</text>
+<text x="860" y="220" class="small">kogwistar-wasm-workbench</text>
+<path d="M300 189 H390" class="arrow"/><path d="M630 189 H720" class="arrow"/>
+<rect x="720" y="320" width="280" height="118" class="box" fill="#e8f5e9" stroke="#2e7d32"/>
+<text x="860" y="359" class="label">Shared Rust Core</text>
+<text x="860" y="386" class="small">Graph · ACL · events · authority</text>
+<text x="860" y="410" class="small">Same contracts, unchanged</text>
+<path d="M860 248 V320" class="arrow"/>
+<rect x="720" y="510" width="280" height="118" class="box" fill="#e9f3ff" stroke="#1565c0"/>
+<text x="860" y="549" class="label">PGlite</text>
+<text x="860" y="576" class="small">PostgreSQL compiled to WASM</text>
+<text x="860" y="600" class="small">IndexedDB persistence</text>
+<path d="M860 438 V510" class="arrow"/>
+<rect x="60" y="320" width="250" height="118" class="box" fill="#f0f2f5" stroke="#607d8b"/>
+<text x="185" y="359" class="label">Native parity gate</text>
+<text x="185" y="386" class="small">Same fixtures · same checks</text>
+<text x="185" y="410" class="small">45 shared scenarios</text>
+<path d="M310 379 H700" class="dash"/>
+<text x="500" y="363" class="tiny">compare results</text>
+<rect x="60" y="510" width="250" height="118" class="box" fill="#ffffff" stroke="#7a8496" stroke-dasharray="7 5"/>
+<text x="185" y="549" class="label">Remote MCP endpoint</text>
+<text x="185" y="576" class="small">Optional · browser is client</text>
+<text x="185" y="600" class="small">No browser-hosted server</text>
+<path d="M180 510 V270" class="dash"/>
+<rect x="60" y="675" width="940" height="48" rx="14" fill="#eef2ff"/>
+<text x="82" y="706" class="note">No Python process · no TCP database · no TypeScript graph semantics · native Send/Sync preserved</text>
+</svg>
