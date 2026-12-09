@@ -5,7 +5,8 @@
 //! decides graph semantics.
 
 use kogwistar_wasm_workbench::render_model::{
-    apply_camera, build_render_entities, visible_entities, Camera, LodLevel, RenderEntity,
+    apply_camera, build_render_entities, local_layout, render_frame, visible_entities, Camera,
+    LodLevel, RenderEntity,
 };
 use serde_json::json;
 
@@ -207,5 +208,100 @@ fn the_visible_entity_list_is_ordered_and_viewport_filtered() {
         ids,
         vec!["alpha", "zeta"],
         "the list is ordered by identifier and filtered to the viewport"
+    );
+}
+
+fn graph_payload() -> serde_json::Value {
+    json!({
+        "nodes": [{"id": "alpha"}, {"id": "beta"}, {"id": "zeta"}],
+        "edges": [
+            {
+                "id": "edge-alpha-beta",
+                "source_ids": ["alpha"],
+                "target_ids": ["beta"],
+            },
+            {
+                "id": "hyperedge-context",
+                "source_ids": ["alpha", "edge-alpha-beta"],
+                "target_ids": ["beta", "zeta"],
+            },
+        ],
+    })
+}
+
+#[test]
+fn edge_projection_is_deterministic_and_serializable() {
+    let first = render_frame(&graph_payload(), [800.0, 600.0], 240.0);
+    let second = render_frame(&graph_payload(), [800.0, 600.0], 240.0);
+    assert_eq!(
+        serde_json::to_string(&first).unwrap(),
+        serde_json::to_string(&second).unwrap(),
+    );
+    let ids: Vec<&str> = first.edges.iter().map(|edge| edge.id.as_str()).collect();
+    assert_eq!(ids, vec!["edge-alpha-beta", "hyperedge-context"]);
+    assert!(first.edges.iter().all(|edge| edge.visible));
+}
+
+#[test]
+fn degenerate_and_invalid_edges_never_panic_or_render() {
+    let payload = json!({
+        "nodes": [{"id": "alpha"}],
+        "edges": [
+            {"id": "empty", "source_ids": [], "target_ids": []},
+            {"id": "unary", "source_ids": ["alpha"], "target_ids": []},
+            {"id": "missing", "source_ids": ["alpha"], "target_ids": ["absent-node"]},
+            {"id": "non-string", "source_ids": [7], "target_ids": ["alpha"]},
+            {"id": "self-loop", "source_ids": ["alpha"], "target_ids": ["alpha"]},
+        ],
+    });
+    let frame = render_frame(&payload, [800.0, 600.0], 240.0);
+    assert_eq!(frame.edges.len(), 5);
+    for id in ["empty", "unary", "missing", "non-string"] {
+        let edge = frame.edges.iter().find(|edge| edge.id == id).unwrap();
+        assert!(!edge.visible, "{id} must not render");
+    }
+    let self_loop = frame
+        .edges
+        .iter()
+        .find(|edge| edge.id == "self-loop")
+        .unwrap();
+    assert!(self_loop.visible);
+    assert_eq!(self_loop.start, self_loop.end);
+    assert!(self_loop
+        .center
+        .iter()
+        .all(|coordinate| coordinate.is_finite()));
+}
+
+#[test]
+fn local_layout_reprojects_every_hyperedge_endpoint() {
+    let frame = render_frame(&graph_payload(), [800.0, 600.0], 240.0);
+    let layout = local_layout(&frame, 80.0);
+    assert!(layout.moved_entities > 0);
+    let hyperedge = layout
+        .frame
+        .edges
+        .iter()
+        .find(|edge| edge.id == "hyperedge-context")
+        .unwrap();
+    let expected: Vec<[f64; 2]> = ["alpha", "edge-alpha-beta", "beta", "zeta"]
+        .iter()
+        .map(|id| {
+            layout
+                .frame
+                .entities
+                .iter()
+                .find(|entity| entity.id == *id)
+                .unwrap()
+                .screen_position
+        })
+        .collect();
+    assert_eq!(hyperedge.endpoint_positions, expected);
+    assert_eq!(
+        hyperedge.center,
+        [
+            expected.iter().map(|position| position[0]).sum::<f64>() / 4.0,
+            expected.iter().map(|position| position[1]).sum::<f64>() / 4.0,
+        ],
     );
 }

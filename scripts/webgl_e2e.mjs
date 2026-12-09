@@ -93,6 +93,20 @@ async function main() {
     await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.kind === "entity");
     await page.locator("#accessible-hubs button").first().click();
     await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.hub?.kind === "hub");
+    let edgeInspection = null;
+    let hyperedgeInspection = null;
+    if (graphMode) {
+      await page.locator("#accessible-entities button[data-entity-id=edge-alpha-beta]").click();
+      await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.record?.id === "edge-alpha-beta");
+      edgeInspection = await page.evaluate(() => window.__WEBGL_RESULTS__.inspection.entity);
+      await page.locator("#accessible-entities button[data-entity-id=hyperedge-context]").click();
+      await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.record?.id === "hyperedge-context");
+      hyperedgeInspection = await page.evaluate(() => window.__WEBGL_RESULTS__.inspection.entity);
+      await page.locator("#accessible-entities button[data-entity-id=alpha]").click();
+      await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.entity?.record?.id === "alpha");
+      await page.locator("#accessible-hubs button").first().click();
+      await page.waitForFunction(() => window.__WEBGL_RESULTS__?.inspection?.hub?.kind === "hub");
+    }
     const results = await page.evaluate(() => window.__WEBGL_RESULTS__);
 
     const expectedEntities = graphMode ? 5 : 3;
@@ -170,6 +184,37 @@ async function main() {
         "WG-2.2: WebGL uses four instanced draw calls",
         results.gpuDrawCalls === 4 && results.drawCalls === 9,
         JSON.stringify({ gpu: results.gpuDrawCalls, primitives: results.drawCalls }),
+      );
+      const visible = (pixel) => pixel?.length === 4 && pixel[3] > 0;
+      check(
+        "WG-2.4: binary and hyperedge pixels are actually drawn",
+        visible(results.edgePixels?.binary)
+          && visible(results.edgePixels?.hyperedgeCenter)
+          && visible(results.edgePixels?.spoke)
+          && results.edgePixels.hyperedgeCenter[0] > results.edgePixels.hyperedgeCenter[1]
+          && results.edgePixels.hyperedgeCenter[1] > results.edgePixels.hyperedgeCenter[2],
+        JSON.stringify(results.edgePixels),
+      );
+      check(
+        "WG-2.5: binary-edge inspector preserves its exact record",
+        edgeInspection?.is_edge === true
+          && JSON.stringify(edgeInspection.record.source_ids) === JSON.stringify(["alpha"])
+          && JSON.stringify(edgeInspection.record.target_ids) === JSON.stringify(["beta"]),
+        JSON.stringify(edgeInspection),
+      );
+      check(
+        "WG-2.6: hyperedge inspector preserves edge participation",
+        hyperedgeInspection?.is_edge === true
+          && hyperedgeInspection.record.source_ids.includes("edge-alpha-beta")
+          && hyperedgeInspection.record.source_ids.length + hyperedgeInspection.record.target_ids.length === 4,
+        JSON.stringify(hyperedgeInspection),
+      );
+      const alphaPosition = results.frames.individual.entities.find((entity) => entity.id === "alpha").screen_position;
+      const betaPosition = results.frames.individual.entities.find((entity) => entity.id === "beta").screen_position;
+      check(
+        "WG-2.7: collision layout separates Alpha and Beta",
+        Math.hypot(alphaPosition[0] - betaPosition[0], alphaPosition[1] - betaPosition[1]) >= 80,
+        JSON.stringify({ alphaPosition, betaPosition }),
       );
       check(
         "WG-2.3: graph mode completes every parity flag",
