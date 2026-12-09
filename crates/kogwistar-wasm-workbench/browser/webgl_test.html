@@ -281,16 +281,39 @@ void main() {
         profile.drawMs = performance.now() - drawStarted;
 
         const first = individual.entities[0];
-        const pixel = new Uint8Array(4);
-        gl.readPixels(
-          Math.round(first.screen_position[0]),
-          Math.round(canvas.height - first.screen_position[1]),
-          1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel,
-        );
+        const readPixelAt = (screen) => {
+          const sample = new Uint8Array(4);
+          gl.readPixels(
+            Math.round(screen[0]),
+            Math.round(canvas.height - screen[1]),
+            1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sample,
+          );
+          return Array.from(sample);
+        };
+        const pixel = readPixelAt(first.screen_position);
+        const midpoint = (start, end) => [
+          (start[0] + end[0]) / 2,
+          (start[1] + end[1]) / 2,
+        ];
+        const spokeProbe = spokes.length
+          ? midpoint(spokes[spokes.length - 1].start, spokes[spokes.length - 1].end)
+          : null;
+        const edgePixels = graphMode ? {
+          binary: readPixelAt(binaryEdges[0].center),
+          hyperedgeCenter: readPixelAt(hyperedges[0].center),
+          spoke: readPixelAt(spokeProbe),
+        } : null;
+        const alphaPosition = nodeEntities.find((entity) => entity.id === "alpha")?.screen_position;
+        const betaPosition = nodeEntities.find((entity) => entity.id === "beta")?.screen_position;
+        const alphaBetaDistance = alphaPosition && betaPosition
+          ? Math.hypot(alphaPosition[0] - betaPosition[0], alphaPosition[1] - betaPosition[1])
+          : 0;
         results.frames = { individual, hub };
         results.graphMode = graphMode;
         results.gpuDrawCalls = gpuDrawCalls;
         results.edgeGeometry = { binary: binaryEdges.length, hyperedges: hyperedges.length, spokes: spokes.length };
+        results.edgePixels = edgePixels;
+        results.alphaBetaDistance = alphaBetaDistance;
         results.selection = { entity: entitySelection, hub: hubSelection };
         results.prefetch = prefetch;
         results.dense = { ...dense, worker: workerResult.worker };
@@ -327,6 +350,13 @@ void main() {
           graphEdges: !graphMode || (
             binaryEdges.length === 1 && hyperedges.length === 1 && spokes.length === 4 && gpuDrawCalls === 4
           ),
+          graphPixels: !graphMode || (
+            [edgePixels.binary, edgePixels.hyperedgeCenter, edgePixels.spoke]
+              .every((sample) => sample?.[3] > 0)
+            && edgePixels.hyperedgeCenter[0] > edgePixels.hyperedgeCenter[1]
+            && edgePixels.hyperedgeCenter[1] > edgePixels.hyperedgeCenter[2]
+          ),
+          layoutSeparation: !graphMode || alphaBetaDistance >= 80,
         };
         results.pass = Object.values(results.flags).every(Boolean);
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);

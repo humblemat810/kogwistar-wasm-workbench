@@ -118,8 +118,10 @@ pass results; a red message contains the error to fix.
 - Run the real-browser checks instead of relying on a screenshot:
 
 ```powershell
+npm run test:render-backend
 npm run test:tutorial
 npm run test:webgl
+npm run test:webgl-graph
 npm run test:browser
 npm run test:data-runtime
 npm run test:durability
@@ -142,6 +144,19 @@ npm run test:benchmark
 The benchmark writes `artifacts/wasm-workbench-benchmark.json`. Machine-specific
 artifacts are intentionally ignored by Git.
 
+- Prove steady-state interaction with 1024 nodes, 2048 binary edges and 64
+  hyperedges (257 spokes). The gate drives 120 live frames and real inspector
+  clicks, with p95 <= 20 ms, p99 <= 34 ms, draw p95 <= 8 ms and inspector
+  latency <= 100 ms. Initialization long tasks are reported separately.
+
+```powershell
+npm run test:scale
+```
+
+Open <http://127.0.0.1:8000/scale_test.html> for the same live workload. The
+scale artifact is `artifacts/wasm-workbench-scale.json`; it records raw frame
+intervals, the browser renderer and the expanded-static-buffer target class.
+
 ## Recreate these screenshots
 
 The committed images were captured by real Chromium automation, not mockups:
@@ -151,7 +166,7 @@ npm run capture:browser-ui
 ```
 
 The script starts the same server on port 8000, clicks the entity and hub,
-runs the PGlite buttons and writes the three images under `doc/assets/`. If
+runs the PGlite buttons and writes the four images under `doc/assets/`. If
 Chromium is not installed, run `npx playwright install chromium` or set
 `PLAYWRIGHT_EXECUTABLE_PATH` to an existing executable.
 

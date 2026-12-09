@@ -760,6 +760,35 @@ pub fn dense_region_payload_with_shape(
     serde_json::json!({"nodes": nodes, "edges": edges})
 }
 
+pub fn scale_region_payload_with_shape(
+    node_count: usize,
+    edges_per_node: usize,
+    hyperedge_count: usize,
+) -> Value {
+    assert!(
+        node_count >= 3,
+        "a scale fixture needs at least three nodes"
+    );
+    assert!(edges_per_node >= 1, "scale fixtures need binary edges");
+    assert!(hyperedge_count >= 1, "scale fixtures need a hyperedge");
+    let mut payload = dense_region_payload_with_shape(node_count, edges_per_node, 5);
+    let edges = payload["edges"].as_array_mut().unwrap();
+    for index in 0..hyperedge_count - 1 {
+        let source = index % node_count;
+        let source_id = format!("node-{source:04}");
+        let binary_id = format!("edge-{source:04}-01");
+        let first_target = format!("node-{:04}", (source + 1) % node_count);
+        let second_target = format!("node-{:04}", (source + 2) % node_count);
+        edges.push(serde_json::json!({
+            "id": format!("hyperedge-{index:04}"),
+            "label": format!("Scale hyperedge {index}"),
+            "source_ids": [source_id, binary_id],
+            "target_ids": [first_target, second_target],
+        }));
+    }
+    payload
+}
+
 pub fn render_frame(region_payload: &Value, viewport: [f64; 2], zoom: f64) -> RenderFrame {
     let camera = Camera::new(viewport, zoom);
     let entities = build_render_entities(region_payload);
@@ -1299,6 +1328,56 @@ mod tests {
                 + hyperedge["target_ids"].as_array().map_or(0, Vec::len),
             7,
         );
+    }
+
+    #[test]
+    fn the_scale_fixture_counts_edges_and_preserves_participant_references() {
+        let payload = scale_region_payload_with_shape(1024, 2, 64);
+        let nodes = payload["nodes"].as_array().unwrap();
+        let edges = payload["edges"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1024);
+        assert_eq!(edges.len(), 2112);
+        let binary_count = edges
+            .iter()
+            .filter(|edge| {
+                edge["source_ids"].as_array().map_or(0, Vec::len)
+                    + edge["target_ids"].as_array().map_or(0, Vec::len)
+                    == 2
+            })
+            .count();
+        let hyperedge_count = edges
+            .iter()
+            .filter(|edge| {
+                edge["source_ids"].as_array().map_or(0, Vec::len)
+                    + edge["target_ids"].as_array().map_or(0, Vec::len)
+                    > 2
+            })
+            .count();
+        assert_eq!(binary_count, 2048);
+        assert_eq!(hyperedge_count, 64);
+        let identifiers: BTreeSet<&str> = nodes
+            .iter()
+            .chain(edges.iter())
+            .filter_map(|entity| entity["id"].as_str())
+            .collect();
+        for edge in edges {
+            for endpoint in edge["source_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(edge["target_ids"].as_array().into_iter().flatten())
+            {
+                assert!(identifiers.contains(endpoint.as_str().unwrap()));
+            }
+        }
+        let scaled = edges
+            .iter()
+            .find(|edge| edge["id"] == "hyperedge-0000")
+            .unwrap();
+        assert!(scaled["source_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("edge-0000-01")));
     }
 
     #[test]

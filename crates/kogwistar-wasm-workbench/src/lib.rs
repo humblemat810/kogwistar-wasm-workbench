@@ -10,7 +10,9 @@ use kogwistar_store_pglite::transport::PgliteTransport;
 use kogwistar_store_pglite::workload::run_workflow_graph_workload as run_shared_workload;
 use kogwistar_store_pglite::Statement;
 use serde_json::Value;
+use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use transport::PgliteWasmTransport;
 use wasm_bindgen::prelude::*;
 
@@ -203,13 +205,35 @@ pub fn dense_fixture_with_shape_json(
     .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
+#[wasm_bindgen]
+pub fn scale_fixture_with_shape_json(
+    node_count: u32,
+    edges_per_node: u32,
+    hyperedge_count: u32,
+) -> Result<String, JsValue> {
+    if node_count < 3 || edges_per_node < 1 || hyperedge_count < 1 {
+        return Err(JsValue::from_str(
+            "scale fixtures need three nodes, binary edges and a hyperedge",
+        ));
+    }
+    serde_json::to_string(&render_model::scale_region_payload_with_shape(
+        node_count as usize,
+        edges_per_node as usize,
+        hyperedge_count as usize,
+    ))
+    .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
 /// Apply the deterministic local collision layout in Rust.
 #[wasm_bindgen]
 pub fn local_layout_json(frame_json: String, min_separation: f64) -> Result<String, JsValue> {
     let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
         .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
     let layout = render_model::local_layout(&frame, min_separation);
-    serde_json::to_string(&layout).map_err(|error| JsValue::from_str(&error.to_string()))
+    let layout_json =
+        serde_json::to_string(&layout).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    cache_render_frame(&layout_json, &layout.frame);
+    Ok(layout_json)
 }
 
 /// Return the visible, ordered accessibility model for a render frame.
@@ -227,11 +251,96 @@ pub fn inspect_render_frame_json(
     frame_json: String,
     target_json: String,
 ) -> Result<String, JsValue> {
-    let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
-        .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
     let target: render_model::InspectionTarget = serde_json::from_str(&target_json)
         .map_err(|error| JsValue::from_str(&format!("invalid inspection target: {error}")))?;
-    let inspection = render_model::inspect_render_frame(&frame, &target);
+    let cached = RENDER_FRAME_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|(json, _)| json == &frame_json)
+            .map(|(_, frame)| render_model::inspect_render_frame(frame, &target))
+    });
+    let inspection = match cached {
+        Some(inspection) => inspection,
+        None => {
+            let frame: render_model::RenderFrame = serde_json::from_str(&frame_json)
+                .map_err(|error| JsValue::from_str(&format!("invalid render frame: {error}")))?;
+            let inspection = render_model::inspect_render_frame(&frame, &target);
+            cache_render_frame(&frame_json, &frame);
+            inspection
+        }
+    };
+    serde_json::to_string(&inspection).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+thread_local! {
+    static RENDER_FRAME_CACHE: RefCell<VecDeque<(String, render_model::RenderFrame)>> =
+        RefCell::new(VecDeque::with_capacity(4));
+}
+
+fn cache_render_frame(frame_json: &str, frame: &render_model::RenderFrame) {
+    RENDER_FRAME_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(index) = cache.iter().position(|(json, _)| json == frame_json) {
+            cache.remove(index);
+        }
+        cache.push_front((frame_json.to_owned(), frame.clone()));
+        while cache.len() > 4 {
+            cache.pop_back();
+        }
+    });
+}
+
+thread_local! {
+    static NEXT_RENDER_FRAME_HANDLE: Cell<u32> = const { Cell::new(1) };
+    static RENDER_FRAME_HANDLE_CACHE: RefCell<VecDeque<(u32, render_model::RenderFrame)>> =
+        RefCell::new(VecDeque::with_capacity(4));
+}
+
+#[wasm_bindgen]
+pub fn render_frame_with_handle_json(
+    region_json: String,
+    viewport_width: f64,
+    viewport_height: f64,
+    zoom: f64,
+) -> Result<String, JsValue> {
+    let region_payload: serde_json::Value = serde_json::from_str(&region_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid region payload: {error}")))?;
+    let frame =
+        render_model::render_frame(&region_payload, [viewport_width, viewport_height], zoom);
+    let handle = NEXT_RENDER_FRAME_HANDLE.with(|next| {
+        let handle = next.get();
+        next.set(handle + 1);
+        handle
+    });
+    RENDER_FRAME_HANDLE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.push_front((handle, frame.clone()));
+        while cache.len() > 4 {
+            cache.pop_back();
+        }
+    });
+    serde_json::to_string(&serde_json::json!({ "handle": handle, "frame": frame }))
+        .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn inspect_render_frame_handle_json(
+    handle: u32,
+    target_json: String,
+) -> Result<String, JsValue> {
+    let target: render_model::InspectionTarget = serde_json::from_str(&target_json)
+        .map_err(|error| JsValue::from_str(&format!("invalid inspection target: {error}")))?;
+    let inspection = RENDER_FRAME_HANDLE_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|(cached_handle, _)| *cached_handle == handle)
+            .map(|(_, frame)| render_model::inspect_render_frame(frame, &target))
+    });
+    let Some(inspection) = inspection else {
+        return Err(JsValue::from_str("render frame handle is not cached"));
+    };
     serde_json::to_string(&inspection).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
@@ -247,7 +356,10 @@ pub fn render_frame_json(
         .map_err(|error| JsValue::from_str(&format!("invalid region payload: {error}")))?;
     let frame =
         render_model::render_frame(&region_payload, [viewport_width, viewport_height], zoom);
-    serde_json::to_string(&frame).map_err(|error| JsValue::from_str(&error.to_string()))
+    let frame_json =
+        serde_json::to_string(&frame).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    cache_render_frame(&frame_json, &frame);
+    Ok(frame_json)
 }
 
 pub mod fragment;
@@ -461,6 +573,41 @@ mod tests {
     #[test]
     fn module_marker_is_correct() {
         assert_eq!(module_marker(), "kogwistar-wasm-workbench");
+    }
+
+    #[test]
+    fn frame_handles_preserve_records_and_expire() {
+        let response = render_frame_with_handle_json(
+            serde_json::json!({"nodes": [{"id": "alpha", "label": "Alpha"}]}).to_string(),
+            800.0,
+            600.0,
+            1.0,
+        )
+        .unwrap();
+        let response: Value = serde_json::from_str(&response).unwrap();
+        let handle = response["handle"].as_u64().unwrap() as u32;
+        let inspection = inspect_render_frame_handle_json(
+            handle,
+            serde_json::json!({"entity": "alpha"}).to_string(),
+        )
+        .unwrap();
+        let inspection: Value = serde_json::from_str(&inspection).unwrap();
+        assert_eq!(inspection["record"]["label"], "Alpha");
+        for _ in 0..4 {
+            render_frame_with_handle_json(
+                serde_json::json!({"nodes": [{"id": "alpha"}]}).to_string(),
+                800.0,
+                600.0,
+                1.0,
+            )
+            .unwrap();
+        }
+        assert!(RENDER_FRAME_HANDLE_CACHE.with(|cache| {
+            !cache
+                .borrow()
+                .iter()
+                .any(|(cached_handle, _)| *cached_handle == handle)
+        }));
     }
 }
 #[wasm_bindgen]

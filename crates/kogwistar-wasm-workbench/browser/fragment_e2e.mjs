@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..', '..')
 const pgliteDist = join(repoRoot, 'node_modules', '@electric-sql', 'pglite', 'dist')
+const htmxDist = join(repoRoot, 'node_modules', 'htmx.org', 'dist')
 const siblingFrontend = resolve(repoRoot, '..', 'kogwistar-llm-wiki', 'frontend')
 
 const MIME = {
@@ -33,6 +34,7 @@ function resolveAsset(urlPath) {
   if (urlPath === '/sw.js' || urlPath === '/worker.js') return join(here, urlPath.slice(1))
   if (urlPath.startsWith('/pkg/')) return join(here, 'pkg', urlPath.slice('/pkg/'.length))
   if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
+  if (urlPath.startsWith('/vendor/htmx/')) return join(htmxDist, urlPath.slice('/vendor/htmx/'.length))
   return null
 }
 

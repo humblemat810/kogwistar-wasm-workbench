@@ -90,8 +90,8 @@ jobs:
       - name: Run the workbench unit tests
         run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked
 
-      - name: Run the render model tests
-        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --lib --locked -- render_model::tests::a_render_frame
+      - name: Run the render model integration tests
+        run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --test render_model --locked
 
       - name: Run the mutation matrix
         run: cargo test --manifest-path crates/kogwistar-wasm-workbench/Cargo.toml --features native --test mutation --locked
@@ -150,6 +150,11 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:benchmark
+
+      - name: Verify the 1K+ live hypergraph performance gate
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:scale
 
       - name: Verify the native and browser parity
         env:
