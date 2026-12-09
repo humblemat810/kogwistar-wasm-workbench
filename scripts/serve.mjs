@@ -34,6 +34,7 @@ const MIME = {
 function resolveAsset(urlPath) {
   if (urlPath === '/' || urlPath === '/browser_test.html') return join(webDir, 'browser_test.html')
   if (urlPath === '/webgl_test.html') return join(webDir, 'webgl_test.html')
+  if (urlPath === '/scale_test.html') return join(webDir, 'scale_test.html')
   if (urlPath === '/webgl_layout_worker.js') return join(webDir, 'webgl_layout_worker.js')
   if (urlPath === '/tutorial.html') return join(webDir, 'tutorial.html')
   if (urlPath.startsWith('/assets/')) return join(repoRoot, 'doc', 'assets', basename(urlPath))

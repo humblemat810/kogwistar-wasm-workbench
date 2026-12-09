@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Kogwistar 1K+ live hypergraph gate</title>
+    <style>
+      body { margin: 20px; font: 14px system-ui, sans-serif; color: #172033; }
+      canvas { display: block; width: 1200px; max-width: 100%; border: 1px solid #607d8b; }
+      button { margin: 4px; padding: 6px 10px; }
+      pre { white-space: pre-wrap; max-height: 260px; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>1K+ live hypergraph gate</h1>
+      <p id="summary">Loading 1024 nodes, 2048 binary edges and 64 hyperedges.</p>
+      <p>Geometry stays in Rust and typed arrays. Only these four inspector controls enter the DOM.</p>
+      <canvas id="canvas" width="1200" height="900"></canvas>
+      <section aria-label="Live inspector controls">
+        <button data-inspect="node-0000">Inspect node 0000</button>
+        <button data-inspect="edge-0000-01">Inspect binary edge</button>
+        <button data-inspect="hyperedge-hub">Inspect hub hyperedge</button>
+        <button data-inspect="hyperedge-0000">Inspect scaled hyperedge</button>
+      </section>
+      <pre id="inspector">nothing selected</pre>
+      <pre id="results">loading</pre>
+    </main>
+    <script type="module">
+      import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
+
+      const config = {
+        nodes: 1024,
+        edgesPerNode: 2,
+        hyperedges: 64,
+        measuredFrames: 120,
+        scale: 400,
+        budgetsMs: { firstFrame: 1000, frameP95: 20, frameP99: 34, drawP95: 8, inspector: 100 },
+      };
+      const results = {
+        pass: false,
+        config,
+        liveFrame: 0,
+        inspections: {},
+        performance: { frames: 0, drawTimes: [], longTasks: [], gpuDrawCallsPerFrame: 4 },
+      };
+      window.__SCALE_RESULTS__ = results;
+      const canvas = document.querySelector("#canvas");
+
+      function fail(error) {
+        results.error = String(error);
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+        throw error;
+      }
+
+      function percentile(values, fraction) {
+        const sorted = [...values].sort((left, right) => left - right);
+        return sorted[Math.ceil(sorted.length * fraction) - 1] ?? 0;
+      }
+
+      async function main() {
+        results.stage = "wasm";
+        await init();
+        const wasm = wasmModule;
+        const fixtureStarted = performance.now();
+        const payload = JSON.parse(await wasm.scale_fixture_with_shape_json(
+          config.nodes,
+          config.edgesPerNode,
+          config.hyperedges,
+        ));
+        const fixtureMs = performance.now() - fixtureStarted;
+        const frameStarted = performance.now();
+        const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
+          JSON.stringify(payload),
+          canvas.width,
+          canvas.height,
+          1,
+        ));
+        const frameHandle = frameResponse.handle;
+        const frame = frameResponse.frame;
+        const frameMs = performance.now() - frameStarted;
+        const nodeEntities = frame.entities.filter((entity) => entity.visible && !entity.is_edge);
+        const binaryEdges = frame.edges.filter((edge) => edge.visible && !edge.is_hyperedge);
+        const hyperedges = frame.edges.filter((edge) => edge.visible && edge.is_hyperedge);
+        const spokes = hyperedges.flatMap((edge) => edge.endpoint_positions.map((endpoint) => ({
+          start: edge.center,
+          end: endpoint,
+        })));
+        results.counts = {
+          nodes: nodeEntities.length,
+          binaryEdges: binaryEdges.length,
+          hyperedges: hyperedges.length,
+          spokes: spokes.length,
+          primitives: nodeEntities.length + binaryEdges.length + hyperedges.length + spokes.length,
+        };
+        results.fixtureMs = fixtureMs;
+        results.frameMs = frameMs;
+        results.stage = "shaders";
+
+        const gl = canvas.getContext("webgl2", {
+          antialias: false,
+          preserveDrawingBuffer: false,
+          powerPreference: "high-performance",
+        });
+        if (!gl) fail("WebGL2 is unavailable");
+        const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+        results.environment = {
+          userAgent: navigator.userAgent,
+          hardwareConcurrency: navigator.hardwareConcurrency,
+          deviceMemory: navigator.deviceMemory ?? null,
+          renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        };
+        const createProgram = (vertexSource, fragmentSource) => {
+          const program = gl.createProgram();
+          for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(shader));
+            gl.attachShader(program, shader);
+          }
+          gl.linkProgram(program);
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(program));
+          return program;
+        };
+        const fragmentSource = `#version 300 es
+precision highp float;
+in vec3 instanceColor;
+out vec4 color;
+void main() { color = vec4(instanceColor, 1.0); }`;
+        const transform = `
+uniform vec2 viewport;
+uniform float scale;
+uniform vec2 pan;
+vec2 project(vec2 screen) {
+  vec2 projected = (screen - viewport * 0.5) * scale + viewport * 0.5 + pan;
+  vec2 clip = projected / viewport * 2.0 - vec2(1.0);
+  clip.y = -clip.y;
+  return clip;
+}`;
+        const nodeProgram = createProgram(`#version 300 es
+in vec2 position;
+in vec2 offset;
+in vec3 color;
+out vec3 instanceColor;
+${transform}
+void main() {
+  vec2 clip = project(offset);
+  vec2 delta = position / viewport * 2.0;
+  gl_Position = vec4(clip + vec2(delta.x, -delta.y), 0.0, 1.0);
+  instanceColor = color;
+}`, fragmentSource);
+        const edgeProgram = createProgram(`#version 300 es
+in vec2 corner;
+in vec2 start;
+in vec2 end;
+in vec3 color;
+out vec3 instanceColor;
+${transform}
+void main() {
+  vec2 clipStart = project(start);
+  vec2 clipEnd = project(end);
+  vec2 delta = (clipEnd - clipStart) * viewport;
+  vec2 direction = delta / max(length(delta), 0.0001);
+  vec2 normal = vec2(-direction.y, direction.x) * corner.y * 0.6;
+  vec2 clip = mix(clipStart, clipEnd, corner.x)
+    + vec2(normal.x / viewport.x * 2.0, -normal.y / viewport.y * 2.0);
+  gl_Position = vec4(clip, 0.0, 1.0);
+  instanceColor = color;
+}`, fragmentSource);
+        const attribute = (program, name, size) => {
+          const buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          const location = gl.getAttribLocation(program, name);
+          gl.enableVertexAttribArray(location);
+          gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+          return buffer;
+        };
+        const upload = (buffer, values) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(values), gl.STATIC_DRAW);
+        };
+        const triangleVertices = [[-4, -4], [4, -4], [0, 4]];
+        const makeNodeVao = () => {
+          const vao = gl.createVertexArray();
+          gl.bindVertexArray(vao);
+          return {
+            vao,
+            position: attribute(nodeProgram, "position", 2),
+            offset: attribute(nodeProgram, "offset", 2),
+            color: attribute(nodeProgram, "color", 3),
+          };
+        };
+        const nodeState = makeNodeVao();
+        const hyperState = makeNodeVao();
+        const makeEdgeVao = () => {
+          const vao = gl.createVertexArray();
+          gl.bindVertexArray(vao);
+          return {
+            vao,
+            corner: attribute(edgeProgram, "corner", 2),
+            start: attribute(edgeProgram, "start", 2),
+            end: attribute(edgeProgram, "end", 2),
+            color: attribute(edgeProgram, "color", 3),
+          };
+        };
+        const binaryState = makeEdgeVao();
+        const spokeState = makeEdgeVao();
+        const uploadNodes = (state, entities, color) => {
+          const positions = [];
+          const offsets = [];
+          const colors = [];
+          for (const entity of entities) {
+            for (const vertex of triangleVertices) {
+              positions.push(...vertex);
+              offsets.push(...(entity.screen_position ?? entity.center));
+              colors.push(...color);
+            }
+          }
+          upload(state.position, positions);
+          upload(state.offset, offsets);
+          upload(state.color, colors);
+        };
+        const uploadEdges = (state, segments, color) => {
+          const corners = [];
+          const starts = [];
+          const ends = [];
+          const colors = [];
+          for (const segment of segments) {
+            for (const corner of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) {
+              corners.push(...corner);
+              starts.push(...segment.start);
+              ends.push(...segment.end);
+              colors.push(...color);
+            }
+          }
+          upload(state.corner, corners);
+          upload(state.start, starts);
+          upload(state.end, ends);
+          upload(state.color, colors);
+        };
+        uploadNodes(nodeState, nodeEntities, [0.2, 0.6, 1.0]);
+        uploadEdges(binaryState, binaryEdges, [0.45, 0.45, 0.55]);
+        uploadEdges(spokeState, spokes, [0.95, 0.55, 0.1]);
+        uploadNodes(hyperState, hyperedges, [0.95, 0.55, 0.1]);
+        results.geometryMode = "expanded-static-buffers";
+        results.stage = "initial-draw";
+        const setCamera = (program, pan) => {
+          gl.uniform2f(gl.getUniformLocation(program, "viewport"), canvas.width, canvas.height);
+          gl.uniform1f(gl.getUniformLocation(program, "scale"), config.scale);
+          gl.uniform2f(gl.getUniformLocation(program, "pan"), pan[0], pan[1]);
+        };
+        const drawScene = (pan) => {
+          const started = performance.now();
+          gl.viewport(0, 0, canvas.width, canvas.height);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.useProgram(nodeProgram);
+          setCamera(nodeProgram, pan);
+          gl.bindVertexArray(nodeState.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, nodeEntities.length * 3);
+          gl.useProgram(edgeProgram);
+          setCamera(edgeProgram, pan);
+          gl.bindVertexArray(binaryState.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, binaryEdges.length * 6);
+          gl.bindVertexArray(spokeState.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, spokes.length * 6);
+          gl.useProgram(nodeProgram);
+          setCamera(nodeProgram, pan);
+          gl.bindVertexArray(hyperState.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, hyperedges.length * 3);
+          return performance.now() - started;
+        };
+        const projectScreen = (screen, pan = [0, 0]) => [
+          (screen[0] - canvas.width / 2) * config.scale + canvas.width / 2 + pan[0],
+          (screen[1] - canvas.height / 2) * config.scale + canvas.height / 2 + pan[1],
+        ];
+        const readPixelAt = (screen) => {
+          const projected = projectScreen(screen);
+          let best = [0, 0, 0, 0];
+          for (let dx = -1; dx <= 1; dx += 1) {
+            for (let dy = -1; dy <= 1; dy += 1) {
+              const sample = new Uint8Array(4);
+              const x = Math.max(0, Math.min(canvas.width - 1, Math.round(projected[0] + dx)));
+              const y = Math.max(0, Math.min(canvas.height - 1, Math.round(canvas.height - projected[1] + dy)));
+              gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+              if (sample[3] > best[3]) best = Array.from(sample);
+            }
+          }
+          return best;
+        };
+        const midpoint = (start, end) => [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+        drawScene([0, 0]);
+        results.stage = "pixels";
+        results.edgePixels = {
+          binary: readPixelAt(binaryEdges[0].center),
+          hyperedgeCenter: readPixelAt(hyperedges[0].center),
+          spoke: readPixelAt(midpoint(spokes[spokes.length - 1].start, spokes[spokes.length - 1].end)),
+        };
+        results.stage = "animation";
+        const inspector = document.querySelector("#inspector");
+        document.querySelectorAll("button[data-inspect]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const started = performance.now();
+            const id = button.dataset.inspect;
+            const inspection = JSON.parse(wasm.inspect_render_frame_handle_json(frameHandle, JSON.stringify({ entity: id })));
+            const key = id === "hyperedge-0000" ? "hyperedge" : id === "node-0000" ? "node" : id;
+            results.inspections[key] = inspection;
+            results.inspectorMs = Math.max(results.inspectorMs ?? 0, performance.now() - started);
+            inspector.textContent = JSON.stringify(inspection, null, 2);
+          });
+        });
+        const longTasks = results.performance.longTasks;
+        results.performance.initializationLongTasks = [];
+        const animationStarted = performance.now();
+        let observer = null;
+        if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
+          observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              if (entry.startTime >= animationStarted) longTasks.push(entry.duration);
+              else results.performance.initializationLongTasks.push(entry.duration);
+            }
+          });
+          observer.observe({ entryTypes: ["longtask"] });
+        }
+        const intervals = [];
+        const drawTimes = results.performance.drawTimes;
+        let previousTimestamp = null;
+        for (let frameIndex = 0; frameIndex < config.measuredFrames + 15; frameIndex += 1) {
+          results.liveFrame = frameIndex;
+          const timestamp = await new Promise(requestAnimationFrame);
+          const drawMs = drawScene([
+            Math.sin(frameIndex / 30) * 12,
+            Math.cos(frameIndex / 30) * 12,
+          ]);
+          if (frameIndex >= 15) {
+            if (previousTimestamp !== null) intervals.push(timestamp - previousTimestamp);
+            drawTimes.push(drawMs);
+          }
+          previousTimestamp = timestamp;
+        }
+        observer?.disconnect();
+        const meanMs = intervals.reduce((sum, value) => sum + value, 0) / intervals.length;
+        Object.assign(results.performance, {
+          frames: intervals.length,
+          intervals,
+          p50Ms: percentile(intervals, 0.5),
+          p95Ms: percentile(intervals, 0.95),
+          p99Ms: percentile(intervals, 0.99),
+          maxMs: Math.max(...intervals),
+          fps: 1000 / meanMs,
+          drawP95Ms: percentile(drawTimes, 0.95),
+          drawMaxMs: Math.max(...drawTimes),
+        });
+        results.glError = gl.getError();
+        results.flags = {
+          counts: results.counts.nodes === 1024
+            && results.counts.binaryEdges === 2048
+            && results.counts.hyperedges === 64
+            && results.counts.spokes === 257
+            && results.counts.primitives === 3393,
+          firstFrame: frameMs <= config.budgetsMs.firstFrame,
+          frameP95: results.performance.p95Ms <= config.budgetsMs.frameP95,
+          frameP99: results.performance.p99Ms <= config.budgetsMs.frameP99,
+          drawP95: results.performance.drawP95Ms <= config.budgetsMs.drawP95,
+          inspector: results.inspectorMs <= config.budgetsMs.inspector
+            && results.inspections.node?.record?.id === "node-0000"
+            && results.inspections.hyperedge?.record?.source_ids?.includes("edge-0000-01"),
+          pixels: ["binary", "hyperedgeCenter", "spoke"].every((key) => results.edgePixels[key][3] > 0),
+          longTasks: longTasks.length === 0,
+          glError: results.glError === gl.NO_ERROR,
+        };
+        results.pass = Object.values(results.flags).every(Boolean);
+        document.querySelector("#summary").textContent =
+          "1024 nodes + 2048 binary edges + 64 hyperedges; " + results.performance.frames
+          + " live frames at " + results.performance.fps.toFixed(1) + " fps, p95 "
+          + results.performance.p95Ms.toFixed(1) + " ms.";
+        document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+      }
+
+      main().catch(fail);
+    </script>
+  </body>
+</html>
