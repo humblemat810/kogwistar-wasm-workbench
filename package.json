@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "kogwistar-wasm-workbench",
   "version": "0.1.0",
   "private": true,
@@ -27,6 +27,7 @@
     "@electric-sql/pglite": "0.6.1"
   },
   "devDependencies": {
+    "htmx.org": "1.9.12",
     "playwright": "1.62.1"
   }
 }

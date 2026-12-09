@@ -14,6 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
 const webDir = join(repoRoot, 'crates', 'kogwistar-wasm-workbench', 'browser')
 const pgliteDist = join(repoRoot, 'node_modules', '@electric-sql', 'pglite', 'dist')
+const htmxDist = join(repoRoot, 'node_modules', 'htmx.org', 'dist')
 
 const portIndex = process.argv.indexOf('--port')
 const port = portIndex >= 0 ? Number(process.argv[portIndex + 1]) : 8000
@@ -40,6 +41,7 @@ function resolveAsset(urlPath) {
   if (urlPath.startsWith('/assets/')) return join(repoRoot, 'doc', 'assets', basename(urlPath))
   if (urlPath.startsWith('/pkg/')) return join(webDir, 'pkg', urlPath.slice('/pkg/'.length))
   if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
+  if (urlPath.startsWith('/vendor/htmx/')) return join(htmxDist, urlPath.slice('/vendor/htmx/'.length))
   return null
 }
 
