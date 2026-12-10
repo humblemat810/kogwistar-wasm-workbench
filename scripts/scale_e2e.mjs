@@ -10,10 +10,13 @@ import os from "node:os";
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..");
 const webDir = join(repoRoot, "crates/kogwistar-wasm-workbench/browser");
-const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm" };
+const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".wasm": "application/wasm" };
 
 function resolveAsset(path) {
   if (path === "/" || path === "/scale_test.html") return join(webDir, "scale_test.html");
+  if (path === "/navigation.mjs") return join(webDir, "navigation.mjs");
+  if (path === "/projection.mjs") return join(webDir, "projection.mjs");
+  if (path === "/projection_worker.mjs") return join(webDir, "projection_worker.mjs");
   if (path.startsWith("/pkg/")) return join(webDir, "pkg", path.slice(5));
   return null;
 }

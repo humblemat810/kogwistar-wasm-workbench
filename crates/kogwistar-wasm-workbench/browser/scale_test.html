@@ -15,6 +15,21 @@
       <h1>1K+ live hypergraph gate</h1>
       <p id="summary">Loading 1024 nodes, 2048 binary edges and 64 hyperedges.</p>
       <p>Geometry stays in Rust and typed arrays. Only these four inspector controls enter the DOM.</p>
+      <p>Drag the background to pan, use the wheel to zoom, drag nodes, binary edges or hyperedge centres, and double-click to focus. Clear focus to reset.</p>
+      <button id="clear-focus" type="button">Clear focus</button>
+      <fieldset id="layout-controls">
+        <legend>Layout projection</legend>
+        <label><input id="repulsion-toggle" type="checkbox" /> Bounded repulsion</label>
+        <label>Embedding
+          <select id="embedding-mode">
+            <option value="">Off (stable positions)</option>
+            <option value="pca">PCA</option>
+            <option value="umap">UMAP</option>
+            <option value="tsne">t-SNE</option>
+          </select>
+        </label>
+        <span id="layout-status">Stable positions</span>
+      </fieldset>
       <canvas id="canvas" width="1200" height="900"></canvas>
       <section aria-label="Live inspector controls">
         <button data-inspect="node-0000">Inspect node 0000</button>
@@ -27,7 +42,9 @@
     </main>
     <script type="module">
       import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
+      import { createGraphNavigator } from "/navigation.mjs";
 
+      const params = new URLSearchParams(location.search);
       const config = {
         nodes: 1024,
         edgesPerNode: 2,
@@ -81,10 +98,99 @@
         const nodeEntities = frame.entities.filter((entity) => entity.visible && !entity.is_edge);
         const binaryEdges = frame.edges.filter((edge) => edge.visible && !edge.is_hyperedge);
         const hyperedges = frame.edges.filter((edge) => edge.visible && edge.is_hyperedge);
-        const spokes = hyperedges.flatMap((edge) => edge.endpoint_positions.map((endpoint) => ({
+        const spokes = hyperedges.flatMap((edge) => edge.endpoint_ids.map((endpointId, index) => ({
+          edgeId: edge.id,
+          endpointId,
           start: edge.center,
-          end: endpoint,
+          end: edge.endpoint_positions[index],
         })));
+        let geometryDirty = true;
+        let lastGeometryRefresh = 0;
+        let lastGeometrySignature = "";
+        let layoutVersion = 0;
+        let visibleNodeEntities = [];
+        let visibleBinaryEdges = [];
+        let visibleHyperedges = [];
+        let visibleSpokes = [];
+        const navigator = createGraphNavigator({
+          canvas,
+          frame,
+          onChange: (layoutChanged = true) => {
+            geometryDirty = true;
+            if (layoutChanged) layoutVersion += 1;
+            results.view = navigator.getState();
+            if (params.has("static")) drawScene();
+          },
+        });
+        let projectionWorker = null;
+        let layoutRequest = 0;
+        const repulsionToggle = document.querySelector("#repulsion-toggle");
+        const embeddingMode = document.querySelector("#embedding-mode");
+        const layoutStatus = document.querySelector("#layout-status");
+        results.layout = { mode: "stable", status: "ready" };
+        const setLayoutControlsDisabled = (disabled) => {
+          repulsionToggle.disabled = disabled;
+          embeddingMode.disabled = disabled;
+        };
+        const runLayout = (mode) => {
+          const requestId = ++layoutRequest;
+          projectionWorker?.terminate();
+          projectionWorker = null;
+          if (mode === "stable") {
+            navigator.resetLayout();
+            results.layout = { mode, status: "ready" };
+            layoutStatus.textContent = "Stable positions";
+            setLayoutControlsDisabled(false);
+            return;
+          }
+          results.layout = { mode, status: "computing" };
+          layoutStatus.textContent = `Computing ${mode}...`;
+          setLayoutControlsDisabled(true);
+          const projectedEntities = mode === "repulsion" ? frame.entities : frame.entities.filter((entity) => !entity.is_edge);
+          const nodes = projectedEntities.map((entity) => ({ id: entity.id, embedding: entity.record.embedding }));
+          const currentPositions = projectedEntities.map((entity) => [entity.id, ...navigator.positionFor(entity.id)]);
+          const options = mode === "repulsion"
+            ? { maxIterations: 64, maxMs: 250, seed: 42 }
+            : mode === "umap"
+              ? { epochs: 60, nearestNeighbors: 10, seed: 42 }
+              : mode === "tsne"
+                ? { iterations: 120, perplexity: 30, seed: 42 }
+                : { seed: 42 };
+          projectionWorker = new Worker("/projection_worker.mjs", { type: "module" });
+          projectionWorker.onmessage = (event) => {
+            const message = event.data;
+            if (message.requestId !== requestId) return;
+            if (message.error) {
+              results.layout = { mode, status: "error", error: message.error };
+              layoutStatus.textContent = message.error;
+            } else {
+              navigator.setLayoutPositions(message.positions);
+              results.layout = { mode, status: "ready", stats: message.stats };
+              layoutStatus.textContent = `${mode}: ${JSON.stringify(message.stats)}`;
+            }
+            setLayoutControlsDisabled(false);
+          };
+          projectionWorker.onerror = (event) => {
+            if (requestId !== layoutRequest) return;
+            results.layout = { mode, status: "error", error: event.message };
+            layoutStatus.textContent = event.message;
+            setLayoutControlsDisabled(false);
+          };
+          projectionWorker.postMessage({ requestId, mode, nodes, currentPositions, options });
+        };
+        repulsionToggle.addEventListener("change", () => {
+          if (repulsionToggle.checked) {
+            embeddingMode.value = "";
+            runLayout("repulsion");
+          } else {
+            runLayout("stable");
+          }
+        });
+        embeddingMode.addEventListener("change", () => {
+          repulsionToggle.checked = false;
+          runLayout(embeddingMode.value || "stable");
+        });
+        window.__SCALE_LAYOUT__ = { run: runLayout, getState: () => results.layout };
         results.counts = {
           nodes: nodeEntities.length,
           binaryEdges: binaryEdges.length,
@@ -92,6 +198,9 @@
           spokes: spokes.length,
           primitives: nodeEntities.length + binaryEdges.length + hyperedges.length + spokes.length,
         };
+        results.embeddingProfile = frame.entities.filter((entity) => !entity.is_edge).every((entity) => entity.record.embedding_profile === "mock-embedding-v1")
+          ? "mock-embedding-v1"
+          : "mixed";
         results.fixtureMs = fixtureMs;
         results.frameMs = frameMs;
         results.stage = "shaders";
@@ -124,9 +233,9 @@
         };
         const fragmentSource = `#version 300 es
 precision highp float;
-in vec3 instanceColor;
+in vec4 instanceColor;
 out vec4 color;
-void main() { color = vec4(instanceColor, 1.0); }`;
+void main() { color = instanceColor; }`;
         const transform = `
 uniform vec2 viewport;
 uniform float scale;
@@ -140,8 +249,8 @@ vec2 project(vec2 screen) {
         const nodeProgram = createProgram(`#version 300 es
 in vec2 position;
 in vec2 offset;
-in vec3 color;
-out vec3 instanceColor;
+in vec4 color;
+out vec4 instanceColor;
 ${transform}
 void main() {
   vec2 clip = project(offset);
@@ -153,8 +262,8 @@ void main() {
 in vec2 corner;
 in vec2 start;
 in vec2 end;
-in vec3 color;
-out vec3 instanceColor;
+in vec4 color;
+out vec4 instanceColor;
 ${transform}
 void main() {
   vec2 clipStart = project(start);
@@ -187,7 +296,7 @@ void main() {
             vao,
             position: attribute(nodeProgram, "position", 2),
             offset: attribute(nodeProgram, "offset", 2),
-            color: attribute(nodeProgram, "color", 3),
+            color: attribute(nodeProgram, "color", 4),
           };
         };
         const nodeState = makeNodeVao();
@@ -200,7 +309,7 @@ void main() {
             corner: attribute(edgeProgram, "corner", 2),
             start: attribute(edgeProgram, "start", 2),
             end: attribute(edgeProgram, "end", 2),
-            color: attribute(edgeProgram, "color", 3),
+            color: attribute(edgeProgram, "color", 4),
           };
         };
         const binaryState = makeEdgeVao();
@@ -212,8 +321,8 @@ void main() {
           for (const entity of entities) {
             for (const vertex of triangleVertices) {
               positions.push(...vertex);
-              offsets.push(...(entity.screen_position ?? entity.center));
-              colors.push(...color);
+              offsets.push(...(entity.is_hyperedge ? navigator.hyperedgeCenter(entity) : navigator.positionFor(entity.id)));
+              colors.push(...navigator.colorFor(entity.id, color));
             }
           }
           upload(state.position, positions);
@@ -226,11 +335,12 @@ void main() {
           const ends = [];
           const colors = [];
           for (const segment of segments) {
+            const geometry = segment.edgeId ? navigator.spokeSegment(segment) : navigator.binarySegment(segment);
             for (const corner of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) {
               corners.push(...corner);
-              starts.push(...segment.start);
-              ends.push(...segment.end);
-              colors.push(...color);
+              starts.push(...geometry.start);
+              ends.push(...geometry.end);
+              colors.push(...navigator.colorFor(segment.id ?? segment.edgeId, color));
             }
           }
           upload(state.corner, corners);
@@ -244,36 +354,75 @@ void main() {
         uploadNodes(hyperState, hyperedges, [0.95, 0.55, 0.1]);
         results.geometryMode = "expanded-static-buffers";
         results.stage = "initial-draw";
-        const setCamera = (program, pan) => {
-          gl.uniform2f(gl.getUniformLocation(program, "viewport"), canvas.width, canvas.height);
-          gl.uniform1f(gl.getUniformLocation(program, "scale"), config.scale);
-          gl.uniform2f(gl.getUniformLocation(program, "pan"), pan[0], pan[1]);
+        const refreshGeometry = () => {
+          const now = performance.now();
+          if (!geometryDirty || now - lastGeometryRefresh < 50) return;
+          geometryDirty = false;
+          lastGeometryRefresh = now;
+          visibleNodeEntities = nodeEntities.filter((entity) => navigator.isProjectedVisible(navigator.positionFor(entity.id)));
+          visibleBinaryEdges = binaryEdges.filter((edge) => navigator.isSegmentVisible(navigator.binarySegment(edge)));
+          visibleHyperedges = hyperedges.filter((edge) => (
+            navigator.isProjectedVisible(navigator.hyperedgeCenter(edge))
+            || edge.endpoint_ids.some((id) => navigator.isProjectedVisible(navigator.positionFor(id)))
+          ));
+          const visibleHyperedgeIds = new Set(visibleHyperedges.map((edge) => edge.id));
+          visibleSpokes = spokes.filter((spoke) => visibleHyperedgeIds.has(spoke.edgeId));
+          const signature = [
+            visibleNodeEntities.map((entity) => entity.id).join(","),
+            visibleBinaryEdges.map((edge) => edge.id).join(","),
+            visibleHyperedges.map((edge) => edge.id).join(","),
+            visibleSpokes.map((spoke) => `${spoke.edgeId}:${spoke.endpointId}`).join(","),
+            navigator.getState().focusId,
+            layoutVersion,
+          ].join("|");
+          if (signature === lastGeometrySignature) return;
+          lastGeometrySignature = signature;
+          uploadNodes(nodeState, visibleNodeEntities, [0.2, 0.6, 1.0]);
+          uploadEdges(binaryState, visibleBinaryEdges, [0.45, 0.45, 0.55]);
+          uploadEdges(spokeState, visibleSpokes, [0.95, 0.55, 0.1]);
+          uploadNodes(hyperState, visibleHyperedges, [0.95, 0.55, 0.1]);
+          results.culling = {
+            nodes: visibleNodeEntities.length,
+            binaryEdges: visibleBinaryEdges.length,
+            hyperedges: visibleHyperedges.length,
+            spokes: visibleSpokes.length,
+          };
         };
-        const drawScene = (pan) => {
+        const setCamera = (program, pan) => {
+          const camera = navigator.camera();
+          gl.uniform2f(gl.getUniformLocation(program, "viewport"), canvas.width, canvas.height);
+          gl.uniform1f(gl.getUniformLocation(program, "scale"), camera.scale);
+          gl.uniform2f(gl.getUniformLocation(program, "pan"), camera.pan[0], camera.pan[1]);
+        };
+        const drawScene = () => {
           const started = performance.now();
+          refreshGeometry();
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
           gl.useProgram(nodeProgram);
-          setCamera(nodeProgram, pan);
+          setCamera(nodeProgram);
           gl.bindVertexArray(nodeState.vao);
-          gl.drawArrays(gl.TRIANGLES, 0, nodeEntities.length * 3);
+          gl.drawArrays(gl.TRIANGLES, 0, visibleNodeEntities.length * 3);
           gl.useProgram(edgeProgram);
-          setCamera(edgeProgram, pan);
+          setCamera(edgeProgram);
           gl.bindVertexArray(binaryState.vao);
-          gl.drawArrays(gl.TRIANGLES, 0, binaryEdges.length * 6);
+          gl.drawArrays(gl.TRIANGLES, 0, visibleBinaryEdges.length * 6);
           gl.bindVertexArray(spokeState.vao);
-          gl.drawArrays(gl.TRIANGLES, 0, spokes.length * 6);
+          gl.drawArrays(gl.TRIANGLES, 0, visibleSpokes.length * 6);
           gl.useProgram(nodeProgram);
-          setCamera(nodeProgram, pan);
+          setCamera(nodeProgram);
           gl.bindVertexArray(hyperState.vao);
-          gl.drawArrays(gl.TRIANGLES, 0, hyperedges.length * 3);
+          gl.drawArrays(gl.TRIANGLES, 0, visibleHyperedges.length * 3);
           return performance.now() - started;
         };
-        const projectScreen = (screen, pan = [0, 0]) => [
-          (screen[0] - canvas.width / 2) * config.scale + canvas.width / 2 + pan[0],
-          (screen[1] - canvas.height / 2) * config.scale + canvas.height / 2 + pan[1],
-        ];
+        const projectScreen = (screen) => {
+          const camera = navigator.camera();
+          return [
+            (screen[0] - canvas.width / 2) * camera.scale + canvas.width / 2 + camera.pan[0],
+            (screen[1] - canvas.height / 2) * camera.scale + canvas.height / 2 + camera.pan[1],
+          ];
+        };
         const readPixelAt = (screen) => {
           const projected = projectScreen(screen);
           let best = [0, 0, 0, 0];
@@ -289,7 +438,7 @@ void main() {
           return best;
         };
         const midpoint = (start, end) => [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
-        drawScene([0, 0]);
+        drawScene();
         results.stage = "pixels";
         results.edgePixels = {
           binary: readPixelAt(binaryEdges[0].center),
@@ -309,6 +458,16 @@ void main() {
             inspector.textContent = JSON.stringify(inspection, null, 2);
           });
         });
+        window.__SCALE_NAVIGATION__ = navigator;
+        document.querySelector("#clear-focus").addEventListener("click", () => navigator.clearFocus());
+        results.view = navigator.getState();
+        if (params.has("static")) {
+          results.navigationReady = true;
+          results.stage = "navigation";
+          drawScene();
+          document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+          return;
+        }
         const longTasks = results.performance.longTasks;
         results.performance.initializationLongTasks = [];
         const animationStarted = performance.now();
@@ -328,10 +487,11 @@ void main() {
         for (let frameIndex = 0; frameIndex < config.measuredFrames + 15; frameIndex += 1) {
           results.liveFrame = frameIndex;
           const timestamp = await new Promise(requestAnimationFrame);
-          const drawMs = drawScene([
+          navigator.setPan([
             Math.sin(frameIndex / 30) * 12,
             Math.cos(frameIndex / 30) * 12,
           ]);
+          const drawMs = drawScene();
           if (frameIndex >= 15) {
             if (previousTimestamp !== null) intervals.push(timestamp - previousTimestamp);
             drawTimes.push(drawMs);

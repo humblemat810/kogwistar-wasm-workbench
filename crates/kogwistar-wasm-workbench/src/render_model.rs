@@ -366,6 +366,7 @@ pub struct RenderFrameEdge {
     pub id: String,
     pub label: String,
     pub is_hyperedge: bool,
+    pub endpoint_ids: Vec<String>,
     pub start: [f64; 2],
     pub end: [f64; 2],
     pub endpoint_positions: Vec<[f64; 2]>,
@@ -726,7 +727,23 @@ pub fn dense_region_payload_with_shape(
     let nodes: Vec<Value> = (0..node_count)
         .map(|index| {
             let id = format!("node-{index:04}");
-            serde_json::json!({"id": id, "label": id})
+            let cluster = index % 8;
+            let embedding = vec![
+                cluster as f64 * 3.0 + (index % 7) as f64 * 0.05,
+                (index % 11) as f64 * 0.03,
+                (index % 13) as f64 * 0.02,
+                cluster as f64 * 2.5 + (index % 5) as f64 * 0.04,
+                cluster as f64 * 2.0 + (index % 3) as f64 * 0.03,
+                cluster as f64 * 1.5 + (index % 2) as f64 * 0.02,
+                (index % 17) as f64 * 0.01,
+                cluster as f64 + (index % 4) as f64 * 0.02,
+            ];
+            serde_json::json!({
+                "id": id,
+                "label": id,
+                "embedding": embedding,
+                "embedding_profile": "mock-embedding-v1",
+            })
         })
         .collect();
     let mut edges = Vec::with_capacity(node_count * edges_per_node + 1);
@@ -905,6 +922,7 @@ fn build_render_edges(entities: &[RenderFrameEntity]) -> Vec<RenderFrameEdge> {
                 id: entity.id.clone(),
                 label: entity.label.clone(),
                 is_hyperedge,
+                endpoint_ids: endpoint_ids.iter().map(|id| (*id).to_owned()).collect(),
                 start,
                 end,
                 endpoint_positions,
@@ -967,6 +985,7 @@ mod tests {
             .unwrap();
         assert!(!edge.is_hyperedge);
         assert!(edge.visible);
+        assert_eq!(edge.endpoint_ids, vec!["alpha", "beta"]);
         assert_eq!(edge.start, alpha.screen_position);
         assert_eq!(edge.end, beta.screen_position);
         assert_eq!(
@@ -1011,6 +1030,10 @@ mod tests {
             .collect();
         assert!(hyperedge.is_hyperedge);
         assert!(hyperedge.visible);
+        assert_eq!(
+            hyperedge.endpoint_ids,
+            vec!["alpha", "edge-alpha-beta", "beta", "zeta"],
+        );
         assert_eq!(hyperedge.endpoint_positions, positions);
         assert_eq!(
             hyperedge.center,
@@ -1337,6 +1360,10 @@ mod tests {
         let edges = payload["edges"].as_array().unwrap();
         assert_eq!(nodes.len(), 1024);
         assert_eq!(edges.len(), 2112);
+        assert!(nodes.iter().all(|node| {
+            node["embedding"].as_array().map_or(0, Vec::len) == 8
+                && node["embedding_profile"] == "mock-embedding-v1"
+        }));
         let binary_count = edges
             .iter()
             .filter(|edge| {
