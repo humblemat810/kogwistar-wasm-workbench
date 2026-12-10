@@ -18,6 +18,8 @@
     "test:tutorial": "node scripts/tutorial_e2e.mjs",
     "test:benchmark": "node scripts/benchmark_e2e.mjs",
     "test:scale": "node scripts/scale_e2e.mjs",
+    "test:navigation": "node scripts/navigation_e2e.mjs",
+    "test:projection": "node --test scripts/projection_test.mjs && node scripts/projection_e2e.mjs",
     "test:fragment": "node crates/kogwistar-wasm-workbench/browser/fragment_e2e.mjs",
     "test:sse": "node --test crates/kogwistar-wasm-workbench/browser/sse_shim.test.mjs && node crates/kogwistar-wasm-workbench/browser/sse_e2e.mjs --browser chromium",
     "test:parity": "cargo test --manifest-path crates/kogwistar-wasm-audit/Cargo.toml --test native_parity -- --nocapture",

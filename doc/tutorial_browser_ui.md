@@ -157,6 +157,23 @@ Open <http://127.0.0.1:8000/scale_test.html> for the same live workload. The
 scale artifact is `artifacts/wasm-workbench-scale.json`; it records raw frame
 intervals, the browser renderer and the expanded-static-buffer target class.
 
+For background dragging, cursor-anchored zoom, node/edge/hyperedge dragging,
+focus/fade and viewport culling, see [Interactive graph navigation](interactive_graph_navigation.md).
+The live page is <http://127.0.0.1:8000/scale_test.html?static=1>, and its real
+pointer interaction gate is:
+
+```powershell
+npm run test:navigation
+```
+
+The same page also provides a **Bounded repulsion** checkbox and an **Embedding**
+selector with PCA, UMAP and t-SNE. These run in a Worker and use the explicitly
+labelled `mock-embedding-v1` fixture. Verify all projection modes with:
+
+```powershell
+npm run test:projection
+```
+
 ## Recreate these screenshots
 
 The committed images were captured by real Chromium automation, not mockups:

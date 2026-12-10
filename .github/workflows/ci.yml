@@ -156,6 +156,16 @@ jobs:
           PLAYWRIGHT_MODULE: playwright
         run: npm run test:scale
 
+      - name: Verify interactive graph navigation
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:navigation
+
+      - name: Verify layout projections
+        env:
+          PLAYWRIGHT_MODULE: playwright
+        run: npm run test:projection
+
       - name: Verify the native and browser parity
         env:
           PLAYWRIGHT_MODULE: playwright
