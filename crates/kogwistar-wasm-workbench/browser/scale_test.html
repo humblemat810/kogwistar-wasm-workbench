@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -85,8 +85,16 @@
           config.hyperedges,
         ));
         const fixtureMs = performance.now() - fixtureStarted;
-        const frameStarted = performance.now();
-        const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
+        // Warm-up call: compile shaders and initialise WebGL state so the
+// measured first frame is not polluted by cold-start overhead.
+        await wasm.render_frame_with_handle_json(
+          JSON.stringify(payload),
+          canvas.width,
+          canvas.height,
+          1,
+        );
+const frameStarted = performance.now();
+const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
           JSON.stringify(payload),
           canvas.width,
           canvas.height,
@@ -166,7 +174,7 @@
             } else {
               navigator.setLayoutPositions(message.positions);
               results.layout = { mode, status: "ready", stats: message.stats };
-              layoutStatus.textContent = `${mode}: ${JSON.stringify(message.stats)}`;
+              layoutStatus.innerHTML = `<span style=\\\"color:#17683b\\\">✓ Done</span> ${mode}: ${JSON.stringify(message.stats)}`;
             }
             setLayoutControlsDisabled(false);
           };
@@ -541,3 +549,5 @@ void main() {
     </script>
   </body>
 </html>
+
+

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500" font-family="system-ui, sans-serif">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#172033"/>
+    </marker>
+    <marker id="dashed-arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#5b6474"/>
+    </marker>
+  </defs>
+  <rect width="900" height="500" fill="#ffffff"/>
+  <g transform="translate(50, 100)">
+    <rect x="0" y="0" width="140" height="50" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="70" y="30" text-anchor="middle" font-size="14" font-weight="600" fill="#172033">Start tutorial</text>
+    <text x="70" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Choose a mode</text>
+  </g>
+  <g transform="translate(50, 220)">
+    <rect x="0" y="0" width="160" height="60" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="80" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Watch-only tour</text>
+    <text x="80" y="50" text-anchor="middle" font-size="11" fill="#5b6474">Mostly Next · observe</text>
+  </g>
+  <g transform="translate(240, 240)">
+    <rect x="0" y="0" width="140" height="50" rx="8" fill="#fff8e6" stroke="#e0b64e" stroke-width="2"/>
+    <text x="70" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Spotlight</text>
+    <text x="70" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Follow highlighted controls</text>
+  </g>
+  <g transform="translate(420, 240)">
+    <rect x="0" y="0" width="150" height="50" rx="8" fill="#fff8e6" stroke="#e0b64e" stroke-width="2"/>
+    <text x="75" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Guided screens</text>
+    <text x="75" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Real UI, no forced actions</text>
+  </g>
+  <g transform="translate(600, 240)">
+    <rect x="0" y="0" width="140" height="50" rx="8" fill="#e4f6eb" stroke="#17683b" stroke-width="2"/>
+    <text x="70" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Finish</text>
+    <text x="70" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Review architecture</text>
+  </g>
+  <g transform="translate(50, 340)">
+    <rect x="0" y="0" width="150" height="60" rx="8" fill="#e4f6eb" stroke="#17683b" stroke-width="2"/>
+    <text x="75" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Interactive</text>
+    <text x="75" y="50" text-anchor="middle" font-size="11" fill="#5b6474">Actions required</text>
+  </g>
+  <g transform="translate(240, 360)">
+    <rect x="0" y="0" width="150" height="50" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="75" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Load + bind</text>
+    <text x="75" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Real WASM/PGlite</text>
+  </g>
+  <g transform="translate(420, 360)">
+    <rect x="0" y="0" width="140" height="50" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="70" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Workload</text>
+    <text x="70" y="48" text-anchor="middle" font-size="11" fill="#5b6474">consistent: true</text>
+  </g>
+  <g transform="translate(590, 360)">
+    <rect x="0" y="0" width="140" height="50" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="70" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Sandbox</text>
+    <text x="70" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Entity + hub</text>
+  </g>
+  <g transform="translate(760, 360)">
+    <rect x="0" y="0" width="130" height="50" rx="8" fill="#fff8e6" stroke="#e0b64e" stroke-width="2"/>
+    <text x="65" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Simulation</text>
+    <text x="65" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Sample only</text>
+  </g>
+  <g transform="translate(760, 240)">
+    <rect x="0" y="0" width="130" height="50" rx="8" fill="#e4f6eb" stroke="#17683b" stroke-width="2"/>
+    <text x="65" y="30" text-anchor="middle" font-size="13" font-weight="600" fill="#172033">Finish</text>
+    <text x="65" y="48" text-anchor="middle" font-size="11" fill="#5b6474">Evidence vs sample</text>
+  </g>
+  <line x1="120" y1="125" x2="120" y2="220" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="130" y1="250" x2="240" y2="265" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="310" y1="265" x2="420" y2="265" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="495" y1="265" x2="600" y2="265" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="120" y1="280" x2="120" y2="340" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="130" y1="370" x2="240" y2="385" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="315" y1="385" x2="420" y2="385" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="490" y1="385" x2="590" y2="385" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="660" y1="385" x2="760" y2="385" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="190" y1="150" x2="310" y1="150" x2="310" y2="240" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+  <line x1="660" y1="265" x2="760" y2="265" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+  <text x="445" y="460" text-anchor="middle" font-size="12" fill="#5b6474">Next unlocks only after real evidence in the interactive path</text>
+</svg>

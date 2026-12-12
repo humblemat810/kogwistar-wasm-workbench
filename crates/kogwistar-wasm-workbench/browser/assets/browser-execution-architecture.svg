@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500" viewBox="0 0 900 500" font-family="system-ui, sans-serif">
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#172033"/>
+    </marker>
+    <marker id="dashed-arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#5b6474"/>
+    </marker>
+  </defs>
+  <rect width="900" height="500" fill="#ffffff"/>
+  <g transform="translate(50, 150)">
+    <rect x="0" y="0" width="200" height="200" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="100" y="40" text-anchor="middle" font-size="16" font-weight="600" fill="#172033">Browser page</text>
+    <text x="100" y="65" text-anchor="middle" font-size="12" fill="#5b6474">Tutorial · DOM · WebGL</text>
+    <text x="100" y="88" text-anchor="middle" font-size="12" fill="#5b6474">Accessible inspector</text>
+  </g>
+  <g transform="translate(330, 150)">
+    <rect x="0" y="0" width="200" height="200" rx="8" fill="#fff8e6" stroke="#e0b64e" stroke-width="2"/>
+    <text x="100" y="40" text-anchor="middle" font-size="16" font-weight="600" fill="#172033">JS platform adapters</text>
+    <text x="100" y="65" text-anchor="middle" font-size="12" fill="#5b6474">Worker messages · fetch</text>
+    <text x="100" y="88" text-anchor="middle" font-size="12" fill="#5b6474">Configuration · identity</text>
+  </g>
+  <g transform="translate(630, 80)">
+    <rect x="0" y="0" width="220" height="120" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="110" y="35" text-anchor="middle" font-size="14" font-weight="600" fill="#172033">Module Worker</text>
+    <text x="110" y="60" text-anchor="middle" font-size="11" fill="#5b6474">Rust ← WebAssembly</text>
+    <text x="110" y="83" text-anchor="middle" font-size="11" fill="#5b6474">kogwistar-wasm-workbench</text>
+  </g>
+  <g transform="translate(630, 230)">
+    <rect x="0" y="0" width="220" height="100" rx="8" fill="#e4f6eb" stroke="#17683b" stroke-width="2"/>
+    <text x="110" y="40" text-anchor="middle" font-size="14" font-weight="600" fill="#172033">Shared Rust Core</text>
+    <text x="110" y="62" text-anchor="middle" font-size="11" fill="#5b6474">Graph · ACL · events · authority</text>
+    <text x="110" y="83" text-anchor="middle" font-size="11" fill="#5b6474">Same contracts, unchanged</text>
+  </g>
+  <g transform="translate(630, 360)">
+    <rect x="0" y="0" width="220" height="100" rx="8" fill="#eef2ff" stroke="#3157c8" stroke-width="2"/>
+    <text x="110" y="40" text-anchor="middle" font-size="14" font-weight="600" fill="#172033">PGlite</text>
+    <text x="110" y="62" text-anchor="middle" font-size="11" fill="#5b6474">PostgreSQL compiled to WASM</text>
+    <text x="110" y="83" text-anchor="middle" font-size="11" fill="#5b6474">IndexedDB persistence</text>
+  </g>
+  <g transform="translate(50, 380)">
+    <rect x="0" y="0" width="200" height="80" rx="8" fill="#f6f8fc" stroke="#d9deea" stroke-width="2" stroke-dasharray="4,4"/>
+    <text x="100" y="40" text-anchor="middle" font-size="13" font-weight="600" fill="#5b6474">Native parity gate</text>
+    <text x="100" y="62" text-anchor="middle" font-size="11" fill="#5b6474">Same fixtures · same checks</text>
+    <text x="100" y="74" text-anchor="middle" font-size="11" fill="#5b6474">45 shared scenarios</text>
+  </g>
+  <g transform="translate(50, 490)">
+    <rect x="0" y="0" width="200" height="80" rx="8" fill="#f6f8fc" stroke="#d9deea" stroke-width="2" stroke-dasharray="4,4"/>
+    <text x="100" y="40" text-anchor="middle" font-size="13" font-weight="600" fill="#5b6474">Remote MCP endpoint</text>
+    <text x="100" y="62" text-anchor="middle" font-size="11" fill="#5b6474">Optional · browser is client</text>
+    <text x="100" y="74" text-anchor="middle" font-size="11" fill="#5b6474">No browser-hosted server</text>
+  </g>
+  <line x1="250" y1="250" x2="330" y2="250" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="530" y1="250" x2="630" y2="140" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="530" y1="250" x2="630" y2="280" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="530" y1="360" x2="630" y2="410" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+  <line x1="150" y1="420" x2="200" y2="330" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+  <line x1="200" y1="330" x2="330" y2="300" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+  <line x1="330" y1="300" x2="630" y2="330" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+  <g transform="translate(50, 20)">
+    <line x1="0" y1="0" x2="20" y2="0" stroke="#3157c8" stroke-width="3" marker-end="url(#arrowhead)"/>
+    <text x="30" y="5" font-size="12" fill="#172033">Executable path</text>
+    <line x1="0" y1="20" x2="20" y2="20" stroke="#5b6474" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#dashed-arrow)"/>
+    <text x="30" y="25" font-size="12" fill="#172033">Optional integration / comparison</text>
+  </g>
+</svg>

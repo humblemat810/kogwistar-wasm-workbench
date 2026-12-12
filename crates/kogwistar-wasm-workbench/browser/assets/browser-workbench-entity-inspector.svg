@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="500" viewBox="0 0 700 500" font-family="system-ui, sans-serif">
+  <defs>
+    <linearGradient id="headerGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#172b66"/>
+      <stop offset="100%" stop-color="#3157c8"/>
+    </linearGradient>
+    <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#5b6474"/>
+    </marker>
+  </defs>
+  <rect width="700" height="500" fill="#ffffff"/>
+  <rect x="20" y="20" width="660" height="70" rx="8" fill="url(#headerGrad)"/>
+  <text x="40" y="50" font-size="16" font-weight="600" fill="#ffffff">Entity Inspector</text>
+  <text x="40" y="68" font-size="12" fill="#eef2ff">node-0000 · provenance · ACL</text>
+  
+  <!-- Entity details -->
+  <g transform="translate(20, 110)">
+    <rect width="300" height="120" rx="6" fill="#f6f8fc" stroke="#d9deea" stroke-width="1"/>
+    <text x="15" y="30" font-size="13" font-weight="600" fill="#172033">Entity</text>
+    <text x="15" y="52" font-size="12" fill="#172033">ID: <tspan fill="#3157c8" font-weight="500">node-0000</tspan></text>
+    <text x="15" y="72" font-size="12" fill="#172033">Type: <tspan fill="#5b6474">graph_node</tspan></text>
+    <text x="15" y="92" font-size="12" fill="#172033">Embedding: <tspan fill="#5b6474">mock-embedding-v1 (8D)</tspan></text>
+    <text x="15" y="112" font-size="12" fill="#172033">Lifecycle: <tspan fill="#17683b" font-weight="500">active</tspan></text>
+  </g>
+  
+  <!-- ACL -->
+  <g transform="translate(340, 110)">
+    <rect width="340" height="120" rx="6" fill="#fff8e6" stroke="#e0b64e" stroke-width="1"/>
+    <text x="15" y="30" font-size="13" font-weight="600" fill="#865800">Access Control</text>
+    <text x="15" y="52" font-size="12" fill="#172033">Read: <tspan fill="#17683b" font-weight="500">✓ public</tspan></text>
+    <text x="15" y="72" font-size="12" fill="#172033">Write: <tspan fill="#5b6474">owner only</tspan></text>
+    <text x="15" y="92" font-size="12" fill="#172033">Admin: <tspan fill="#5b6474">restricted</tspan></text>
+    <text x="15" y="112" font-size="12" fill="#172033">Authority: <tspan fill="#5b6474">workspace:default</tspan></text>
+  </g>
+  
+  <!-- Provenance -->
+  <g transform="translate(20, 250)">
+    <rect width="660" height="200" rx="6" fill="#eef2ff" stroke="#3157c8" stroke-width="1"/>
+    <text x="15" y="30" font-size="13" font-weight="600" fill="#172033">Provenance timeline</text>
+    <line x1="60" y1="50" x2="60" y2="180" stroke="#3157c8" stroke-width="2"/>
+    <circle cx="60" cy="60" r="5" fill="#17683b"/>
+    <text x="75" y="64" font-size="11" fill="#172033">Created</text>
+    <circle cx="60" cy="105" r="5" fill="#3157c8"/>
+    <text x="75" y="109" font-size="11" fill="#172033">Embedded</text>
+    <circle cx="60" cy="150" r="5" fill="#e0b64e"/>
+    <text x="75" y="154" font-size="11" fill="#172033">ACL updated</text>
+    <line x1="55" y1="60" x2="65" y2="60" stroke="#17683b" stroke-width="2"/>
+    <line x1="55" y1="105" x2="65" y2="105" stroke="#3157c8" stroke-width="2"/>
+    <line x1="55" y1="150" x2="65" y2="150" stroke="#e0b64e" stroke-width="2"/>
+    <text x="380" y="95" font-size="11" fill="#5b6474">All changes immutable · signed by WASM core</text>
+  </g>
+  
+  <!-- Graph connections -->
+  <g transform="translate(20, 460)">
+    <text x="15" y="20" font-size="12" font-weight="600" fill="#172033">Connected: 3 edges · 2 hyperedges</text>
+    <rect x="15" y="30" width="40" height="14" rx="4" fill="#3157c8"/>
+    <text x="65" y="42" font-size="11" fill="#5b6474">binary edge → node-0001</text>
+    <rect x="15" y="50" width="40" height="14" rx="4" fill="#e0b64e"/>
+    <text x="65" y="62" font-size="11" fill="#5b6474">hyperedge → hub-03</text>
+  </g>
+</svg>
