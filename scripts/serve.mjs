@@ -42,6 +42,8 @@ function resolveAsset(urlPath) {
   if (urlPath === '/viewport_planner.mjs') return join(webDir, 'viewport_planner.mjs')
   if (urlPath === '/worker_cache.mjs') return join(webDir, 'worker_cache.mjs')
   if (urlPath === '/request_queue.mjs') return join(webDir, 'request_queue.mjs')
+  if (urlPath === '/lod.mjs') return join(webDir, 'lod.mjs')
+  if (urlPath === '/entity_list.mjs') return join(webDir, 'entity_list.mjs')
   if (urlPath === '/event_watermark.mjs') return join(webDir, 'event_watermark.mjs')
   if (urlPath === '/webgl_layout_worker.js') return join(webDir, 'webgl_layout_worker.js')
   if (urlPath === '/tutorial.html') return join(webDir, 'tutorial.html')
@@ -77,4 +79,6 @@ const server = createServer(async (request, response) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`workbench proof page: http://127.0.0.1:${port}/browser_test.html`)
 })
+
+
 

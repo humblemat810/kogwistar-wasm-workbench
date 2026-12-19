@@ -1,589 +1,1342 @@
 ﻿<!doctype html>
+
 <html lang="en">
+
   <head>
+
     <meta charset="utf-8" />
+
     <title>Kogwistar 1K+ live hypergraph gate</title>
+
     <style>
+
       body { margin: 20px; font: 14px system-ui, sans-serif; color: #172033; }
+
       canvas { display: block; width: 1200px; max-width: 100%; border: 1px solid #607d8b; }
+
       button { margin: 4px; padding: 6px 10px; }
+
       pre { white-space: pre-wrap; max-height: 260px; overflow: auto; }
+
     </style>
+
   </head>
+
   <body>
+
+    <div id="controls">
+
+      <label><input id="lod-toggle" type="checkbox" checked /> LOD aggregation</label>
+
+      <label>Show
+
+        <select id="entity-filter">
+
+          <option value="all">All entities</option>
+
+          <option value="node">Nodes only</option>
+
+          <option value="cluster">Clusters only</option>
+
+          <option value="hyperedge">Hyperedges</option>
+
+        </select>
+
+      </label>
+
+    </div>
+
+    <div id="lod-info">LOD: individual</div>
+
     <main>
+
       <h1>1K+ live hypergraph gate</h1>
+
       <p id="summary">Loading 1024 nodes, 2048 binary edges and 64 hyperedges.</p>
+
       <p>Geometry stays in Rust and typed arrays. Only these four inspector controls enter the DOM.</p>
+
       <p>Drag the background to pan, use the wheel to zoom, drag nodes, binary edges or hyperedge centres, and double-click to focus. Clear focus to reset.</p>
+
       <button id="clear-focus" type="button">Clear focus</button>
+
       <fieldset id="layout-controls">
+
         <legend>Layout projection</legend>
+
         <label><input id="repulsion-toggle" type="checkbox" /> Bounded repulsion</label>
+
         <label>Embedding
+
           <select id="embedding-mode">
+
             <option value="">Off (stable positions)</option>
+
             <option value="pca">PCA</option>
+
             <option value="umap">UMAP</option>
+
             <option value="tsne">t-SNE</option>
+
           </select>
+
         </label>
+
         <span id="layout-status">Stable positions</span>
+
       </fieldset>
+
       <canvas id="canvas" width="1200" height="900"></canvas>
+      <div id="entity-list-panel"></div>
+
       <section aria-label="Live inspector controls">
+
         <button data-inspect="node-0000">Inspect node 0000</button>
+
         <button data-inspect="edge-0000-01">Inspect binary edge</button>
+
         <button data-inspect="hyperedge-hub">Inspect hub hyperedge</button>
+
         <button data-inspect="hyperedge-0000">Inspect scaled hyperedge</button>
+
       </section>
+
       <pre id="inspector">nothing selected</pre>
+
       <pre id="results">loading</pre>
+
     </main>
+
     <script type="module">
+
       import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
+
       import { createGraphNavigator } from "/navigation.mjs";
+import { createLodAggregator } from "/lod.mjs";
+import { createEntityList } from "/entity_list.mjs";
+
 import { createViewportPlanner } from "/viewport_planner.mjs";
+
 import { createWorkerCache } from "/worker_cache.mjs";
+
 import { createRequestQueue } from "/request_queue.mjs";
 
+
+
       const params = new URLSearchParams(location.search);
+
       const config = {
+
         nodes: 1024,
+
         edgesPerNode: 2,
+
         hyperedges: 64,
+
         measuredFrames: 120,
+
         scale: 400,
+
         budgetsMs: { firstFrame: 1000, frameP95: 20, frameP99: 34, drawP95: 8, inspector: 100 },
+
       };
+
       const results = {
+
         pass: false,
+
         config,
+
         liveFrame: 0,
+
         inspections: {},
+
         performance: { frames: 0, drawTimes: [], longTasks: [], gpuDrawCallsPerFrame: 4 },
+
       };
+
       window.__SCALE_RESULTS__ = results;
+
       const canvas = document.querySelector("#canvas");
+
 const viewportPlanner = createViewportPlanner({ canvas, scale: config.scale, pan: [0, 0] });
+
 const workerCache = createWorkerCache({ budgetBytes: 50 * 1024 * 1024 });
+const lodAggregator = createLodAggregator({ minZoomForIndividual: 200, cellSize: 40 });
+
+
+
 
 const fetchRegion = async (key, { signal }) => {
+
   const [, zoom, col, row] = key.split(":").map(Number);
+
   const zoomScale = Math.pow(2, zoom);
+
   const size = viewportPlanner.regionSizeAt(zoomScale);
+
   const worldX = col * size;
+
   const worldY = row * size;
+
   return { key, zoom, col, row, worldX, worldY, size, fetchedAt: performance.now() };
+
 };
+
+
 
 const requestQueue = createRequestQueue({ fetchRegion, maxConcurrency: 4 });
 
+
+
       function fail(error) {
+
         results.error = String(error);
+
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+
         throw error;
+
       }
+
+
 
       function percentile(values, fraction) {
+
         const sorted = [...values].sort((left, right) => left - right);
+
         return sorted[Math.ceil(sorted.length * fraction) - 1] ?? 0;
+
       }
+
+
 
       async function main() {
+
         results.stage = "wasm";
+
         await init();
+
         const wasm = wasmModule;
+
         const fixtureStarted = performance.now();
+
         const payload = JSON.parse(await wasm.scale_fixture_with_shape_json(
+
           config.nodes,
+
           config.edgesPerNode,
+
           config.hyperedges,
+
         ));
+
         const fixtureMs = performance.now() - fixtureStarted;
+
         // Warm-up call: compile shaders and initialise WebGL state so the
+
 // measured first frame is not polluted by cold-start overhead.
+
         await wasm.render_frame_with_handle_json(
+
           JSON.stringify(payload),
+
           canvas.width,
+
           canvas.height,
+
           1,
+
         );
+
 const frameStarted = performance.now();
+
 const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
+
           JSON.stringify(payload),
+
           canvas.width,
+
           canvas.height,
+
           1,
+
         ));
+
         const frameHandle = frameResponse.handle;
+
         const frame = frameResponse.frame;
+
         const frameMs = performance.now() - frameStarted;
+const lodInfo = document.querySelector("#lod-info");
+
         const nodeEntities = frame.entities.filter((entity) => entity.visible && !entity.is_edge);
+
         const binaryEdges = frame.edges.filter((edge) => edge.visible && !edge.is_hyperedge);
+
         const hyperedges = frame.edges.filter((edge) => edge.visible && edge.is_hyperedge);
+
         const spokes = hyperedges.flatMap((edge) => edge.endpoint_ids.map((endpointId, index) => ({
+
           edgeId: edge.id,
+
           endpointId,
+
           start: edge.center,
+
           end: edge.endpoint_positions[index],
+
         })));
+
         let geometryDirty = true;
+
         let lastGeometryRefresh = 0;
+
         let lastGeometrySignature = "";
+
         let layoutVersion = 0;
+
         let visibleNodeEntities = [];
+
         let visibleBinaryEdges = [];
+
         let visibleHyperedges = [];
+
         let visibleSpokes = [];
+
         const navigator = createGraphNavigator({
+
           canvas,
+
           frame,
+
           onChange: (layoutChanged = true) => {
+
             geometryDirty = true;
+
             if (layoutChanged) layoutVersion += 1;
+
             results.view = navigator.getState();
+
             const camera = navigator.camera();
+
             viewportPlanner.scale = camera.scale;
+
             viewportPlanner.pan = camera.pan;
+
             const visibleKeys = viewportPlanner.regionKeysForViewport();
+
             const prefetchKeys = viewportPlanner.prefetchKeys();
+
             for (const key of visibleKeys) {
+
               if (!workerCache.has(key)) {
+
                 requestQueue.enqueue(key, { priority: 0 }).then(data => {
+
                   workerCache.set(key, data, { priority: 0 });
+
                 });
+
               }
+
             }
+
             for (const key of prefetchKeys) {
+
               if (!workerCache.has(key)) {
+
                 requestQueue.enqueue(key, { priority: 1 }).then(data => {
+
                   workerCache.set(key, data, { priority: 1 });
+
                 });
+
               }
+
             }
+
             if (params.has("static")) drawScene();
+
           },
+
         });
+
+          const entityListContainer = document.querySelector("#entity-list-panel");
+          const entityList = createEntityList({ container: entityListContainer, navigator });
+          entityList.onFocus = (id, kind) => navigator.focusEntity(id);
         let projectionWorker = null;
+
         let layoutRequest = 0;
+
         const repulsionToggle = document.querySelector("#repulsion-toggle");
+
         const embeddingMode = document.querySelector("#embedding-mode");
+
         const layoutStatus = document.querySelector("#layout-status");
+
         results.layout = { mode: "stable", status: "ready" };
+
         const setLayoutControlsDisabled = (disabled) => {
+
           repulsionToggle.disabled = disabled;
+
           embeddingMode.disabled = disabled;
+
         };
+
         const runLayout = (mode) => {
+
           const requestId = ++layoutRequest;
+
           projectionWorker?.terminate();
+
           projectionWorker = null;
+
           if (mode === "stable") {
+
             navigator.resetLayout();
+
             results.layout = { mode, status: "ready" };
+
             layoutStatus.textContent = "Stable positions";
+
             setLayoutControlsDisabled(false);
+
             return;
+
           }
+
           results.layout = { mode, status: "computing" };
+
           layoutStatus.textContent = `Computing ${mode}...`;
+
           setLayoutControlsDisabled(true);
+
           const projectedEntities = mode === "repulsion" ? frame.entities : frame.entities.filter((entity) => !entity.is_edge);
+
           const nodes = projectedEntities.map((entity) => ({ id: entity.id, embedding: entity.record.embedding }));
+
           const currentPositions = projectedEntities.map((entity) => [entity.id, ...navigator.positionFor(entity.id)]);
+
           const options = mode === "repulsion"
+
             ? { maxIterations: 64, maxMs: 250, seed: 42 }
+
             : mode === "umap"
+
               ? { epochs: 60, nearestNeighbors: 10, seed: 42 }
+
               : mode === "tsne"
+
                 ? { iterations: 120, perplexity: 30, seed: 42 }
+
                 : { seed: 42 };
+
           projectionWorker = new Worker("/projection_worker.mjs", { type: "module" });
+
           projectionWorker.onmessage = (event) => {
+
             const message = event.data;
+
             if (message.requestId !== requestId) return;
+
             if (message.error) {
+
               results.layout = { mode, status: "error", error: message.error };
+
               layoutStatus.textContent = message.error;
+
             } else {
+
               navigator.setLayoutPositions(message.positions);
+
               results.layout = { mode, status: "ready", stats: message.stats };
+
               layoutStatus.innerHTML = `<span style=\\\"color:#17683b\\\">✓ Done</span> ${mode}: ${JSON.stringify(message.stats)}`;
+
             }
+
             setLayoutControlsDisabled(false);
+
           };
+
           projectionWorker.onerror = (event) => {
+
             if (requestId !== layoutRequest) return;
+
             results.layout = { mode, status: "error", error: event.message };
+
             layoutStatus.textContent = event.message;
+
             setLayoutControlsDisabled(false);
+
           };
+
           projectionWorker.postMessage({ requestId, mode, nodes, currentPositions, options });
+
         };
+
         repulsionToggle.addEventListener("change", () => {
+
           if (repulsionToggle.checked) {
+
             embeddingMode.value = "";
+
             runLayout("repulsion");
+
           } else {
+
             runLayout("stable");
+
           }
+
         });
+
         embeddingMode.addEventListener("change", () => {
+
           repulsionToggle.checked = false;
+
           runLayout(embeddingMode.value || "stable");
+
         });
+
         window.__SCALE_LAYOUT__ = { run: runLayout, getState: () => results.layout };
+
         results.counts = {
+
           nodes: nodeEntities.length,
+
           binaryEdges: binaryEdges.length,
+
           hyperedges: hyperedges.length,
+
           spokes: spokes.length,
+
           primitives: nodeEntities.length + binaryEdges.length + hyperedges.length + spokes.length,
+
         };
+
         results.embeddingProfile = frame.entities.filter((entity) => !entity.is_edge).every((entity) => entity.record.embedding_profile === "mock-embedding-v1")
+
           ? "mock-embedding-v1"
+
           : "mixed";
+
         results.fixtureMs = fixtureMs;
+
         results.frameMs = frameMs;
+
         results.stage = "shaders";
 
+
+
         const gl = canvas.getContext("webgl2", {
+
           antialias: false,
+
           preserveDrawingBuffer: false,
+
           powerPreference: "high-performance",
+
         });
+
         if (!gl) fail("WebGL2 is unavailable");
+
         const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+
         results.environment = {
+
           userAgent: navigator.userAgent,
+
           hardwareConcurrency: navigator.hardwareConcurrency,
+
           deviceMemory: navigator.deviceMemory ?? null,
+
           renderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+
         };
+
         const createProgram = (vertexSource, fragmentSource) => {
+
           const program = gl.createProgram();
+
           for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+
             const shader = gl.createShader(type);
+
             gl.shaderSource(shader, source);
+
             gl.compileShader(shader);
+
             if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(shader));
+
             gl.attachShader(program, shader);
+
           }
+
           gl.linkProgram(program);
+
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(program));
+
           return program;
+
         };
+
         const fragmentSource = `#version 300 es
+
 precision highp float;
+
 in vec4 instanceColor;
+
 out vec4 color;
+
 void main() { color = instanceColor; }`;
+
         const transform = `
+
 uniform vec2 viewport;
+
 uniform float scale;
+
 uniform vec2 pan;
+
 vec2 project(vec2 screen) {
+
   vec2 projected = (screen - viewport * 0.5) * scale + viewport * 0.5 + pan;
+
   vec2 clip = projected / viewport * 2.0 - vec2(1.0);
+
   clip.y = -clip.y;
+
   return clip;
+
 }`;
+
         const nodeProgram = createProgram(`#version 300 es
+
 in vec2 position;
+
 in vec2 offset;
+
 in vec4 color;
+
 out vec4 instanceColor;
+
 ${transform}
+
 void main() {
+
   vec2 clip = project(offset);
+
   vec2 delta = position / viewport * 2.0;
+
   gl_Position = vec4(clip + vec2(delta.x, -delta.y), 0.0, 1.0);
+
   instanceColor = color;
+
 }`, fragmentSource);
+
         const edgeProgram = createProgram(`#version 300 es
+
 in vec2 corner;
+
 in vec2 start;
+
 in vec2 end;
+
 in vec4 color;
+
 out vec4 instanceColor;
+
 ${transform}
+
 void main() {
+
   vec2 clipStart = project(start);
+
   vec2 clipEnd = project(end);
+
   vec2 delta = (clipEnd - clipStart) * viewport;
+
   vec2 direction = delta / max(length(delta), 0.0001);
+
   vec2 normal = vec2(-direction.y, direction.x) * corner.y * 0.6;
+
   vec2 clip = mix(clipStart, clipEnd, corner.x)
+
     + vec2(normal.x / viewport.x * 2.0, -normal.y / viewport.y * 2.0);
+
   gl_Position = vec4(clip, 0.0, 1.0);
+
   instanceColor = color;
+
 }`, fragmentSource);
+
         const attribute = (program, name, size) => {
+
           const buffer = gl.createBuffer();
+
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+
           const location = gl.getAttribLocation(program, name);
+
           gl.enableVertexAttribArray(location);
+
           gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+
           return buffer;
+
         };
+
         const upload = (buffer, values) => {
+
           gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+
           gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(values), gl.STATIC_DRAW);
+
         };
+
         const triangleVertices = [[-4, -4], [4, -4], [0, 4]];
+
         const makeNodeVao = () => {
+
           const vao = gl.createVertexArray();
+
           gl.bindVertexArray(vao);
+
           return {
+
             vao,
+
             position: attribute(nodeProgram, "position", 2),
+
             offset: attribute(nodeProgram, "offset", 2),
+
             color: attribute(nodeProgram, "color", 4),
+
           };
+
         };
+
         const nodeState = makeNodeVao();
+
         const hyperState = makeNodeVao();
+
         const makeEdgeVao = () => {
+
           const vao = gl.createVertexArray();
+
           gl.bindVertexArray(vao);
+
           return {
+
             vao,
+
             corner: attribute(edgeProgram, "corner", 2),
+
             start: attribute(edgeProgram, "start", 2),
+
             end: attribute(edgeProgram, "end", 2),
+
             color: attribute(edgeProgram, "color", 4),
+
           };
+
         };
+
         const binaryState = makeEdgeVao();
+
         const spokeState = makeEdgeVao();
+
         const uploadNodes = (state, entities, color) => {
+
           const positions = [];
+
           const offsets = [];
+
           const colors = [];
+
           for (const entity of entities) {
+
             for (const vertex of triangleVertices) {
+
               positions.push(...vertex);
+
               offsets.push(...(entity.is_hyperedge ? navigator.hyperedgeCenter(entity) : navigator.positionFor(entity.id)));
+
               colors.push(...navigator.colorFor(entity.id, color));
+
             }
+
           }
+
           upload(state.position, positions);
+
           upload(state.offset, offsets);
+
           upload(state.color, colors);
+
         };
+
         const uploadEdges = (state, segments, color) => {
+
           const corners = [];
+
           const starts = [];
+
           const ends = [];
+
           const colors = [];
+
           for (const segment of segments) {
+
             const geometry = segment.edgeId ? navigator.spokeSegment(segment) : navigator.binarySegment(segment);
+
             for (const corner of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]]) {
+
               corners.push(...corner);
+
               starts.push(...geometry.start);
+
               ends.push(...geometry.end);
+
               colors.push(...navigator.colorFor(segment.id ?? segment.edgeId, color));
+
             }
+
           }
+
           upload(state.corner, corners);
+
           upload(state.start, starts);
+
           upload(state.end, ends);
+
           upload(state.color, colors);
+
         };
+
         uploadNodes(nodeState, nodeEntities, [0.2, 0.6, 1.0]);
+
         uploadEdges(binaryState, binaryEdges, [0.45, 0.45, 0.55]);
+
         uploadEdges(spokeState, spokes, [0.95, 0.55, 0.1]);
+
         uploadNodes(hyperState, hyperedges, [0.95, 0.55, 0.1]);
+
         results.geometryMode = "expanded-static-buffers";
+
         results.stage = "initial-draw";
+
         const refreshGeometry = () => {
+
           const now = performance.now();
+
           if (!geometryDirty || now - lastGeometryRefresh < 50) return;
+
           geometryDirty = false;
+
           lastGeometryRefresh = now;
+
+          const camera = navigator.camera();
+
+          const lodEnabled = document.querySelector("#lod-toggle").checked;
+
+          const filterMode = document.querySelector("#entity-filter").value;
+
+          const nodeColor = [0.2, 0.6, 1.0, 1];
+
+          const hyperColor = [0.95, 0.55, 0.1, 1];
+
+
+
+          if (lodEnabled && camera.scale < lodAggregator.minZoomForIndividual) {
+
+            const positions = nodeEntities.map((entity) => [entity.id, ...navigator.positionFor(entity.id)]);
+
+            const clusters = lodAggregator.buildClusters(positions, camera.scale);
+
+            const clusterNodes = clusters.filter((c) => c.kind === "node");
+
+            const clusterGroups = clusters.filter((c) => c.kind === "cluster");
+
+            visibleBinaryEdges = binaryEdges.filter((edge) => navigator.isSegmentVisible(navigator.binarySegment(edge)));
+
+            visibleHyperedges = hyperedges.filter((edge) => (
+
+              navigator.isProjectedVisible(navigator.hyperedgeCenter(edge))
+
+              || edge.endpoint_ids.some((id) => navigator.isProjectedVisible(navigator.positionFor(id)))
+
+            ));
+
+            const visibleHyperedgeIds = new Set(visibleHyperedges.map((edge) => edge.id));
+
+            visibleSpokes = spokes.filter((spoke) => visibleHyperedgeIds.has(spoke.edgeId));
+
+            visibleNodeEntities = [];
+
+
+
+            const entityItems = [];
+
+            for (const c of clusterNodes) {
+
+              entityItems.push({ id: c.id, kind: "node", color: "#3b82f6", clusterSize: 1, x: c.x, y: c.y });
+
+            }
+
+            for (const c of clusterGroups) {
+
+              entityItems.push({ id: c.id, kind: "cluster", color: "#8b5cf6", clusterSize: c.clusterSize, x: c.x, y: c.y });
+
+            }
+
+            for (const e of visibleHyperedges) {
+
+              entityItems.push({ id: e.id, kind: "hyperedge", color: "#f59e0b", clusterSize: 1 });
+
+            }
+
+            const filtered = filterMode === "all" ? entityItems : entityItems.filter((e) => e.kind === filterMode || (filterMode === "cluster" && e.kind === "cluster"));
+
+            entityList.setEntities(filtered, filterMode);
+
+
+
+            uploadNodes(nodeState, clusterNodes, nodeColor);
+
+            uploadNodes(hyperState, visibleHyperedges, hyperColor);
+
+            uploadEdges(binaryState, visibleBinaryEdges, [0.45, 0.45, 0.55]);
+
+            uploadEdges(spokeState, visibleSpokes, [0.95, 0.55, 0.1]);
+
+            results.culling = {
+
+              nodes: clusterNodes.length,
+
+              clusters: clusterGroups.length,
+
+              binaryEdges: visibleBinaryEdges.length,
+
+              hyperedges: visibleHyperedges.length,
+
+              spokes: visibleSpokes.length,
+
+            };
+
+            results.geometryMode = "lod-cluster";
+
+            lodInfo.textContent = `LOD: clustered (${clusterGroups.length} clusters)`;
+
+            return;
+
+          }
+
+
+
           visibleNodeEntities = nodeEntities.filter((entity) => navigator.isProjectedVisible(navigator.positionFor(entity.id)));
+
           visibleBinaryEdges = binaryEdges.filter((edge) => navigator.isSegmentVisible(navigator.binarySegment(edge)));
+
           visibleHyperedges = hyperedges.filter((edge) => (
+
             navigator.isProjectedVisible(navigator.hyperedgeCenter(edge))
+
             || edge.endpoint_ids.some((id) => navigator.isProjectedVisible(navigator.positionFor(id)))
+
           ));
+
           const visibleHyperedgeIds = new Set(visibleHyperedges.map((edge) => edge.id));
+
           visibleSpokes = spokes.filter((spoke) => visibleHyperedgeIds.has(spoke.edgeId));
+
           const signature = [
+
             visibleNodeEntities.map((entity) => entity.id).join(","),
+
             visibleBinaryEdges.map((edge) => edge.id).join(","),
+
             visibleHyperedges.map((edge) => edge.id).join(","),
+
             visibleSpokes.map((spoke) => `${spoke.edgeId}:${spoke.endpointId}`).join(","),
+
             navigator.getState().focusId,
+
             layoutVersion,
+
           ].join("|");
+
           if (signature === lastGeometrySignature) return;
+
           lastGeometrySignature = signature;
-          uploadNodes(nodeState, visibleNodeEntities, [0.2, 0.6, 1.0]);
+
+
+
+          const entityItems = visibleNodeEntities.map((e) => ({ id: e.id, kind: "node", color: "#3b82f6", clusterSize: 1 }))
+
+            .concat(visibleHyperedges.map((e) => ({ id: e.id, kind: "hyperedge", color: "#f59e0b", clusterSize: 1 })));
+
+          const filtered = filterMode === "all" ? entityItems : entityItems.filter((e) => e.kind === filterMode);
+
+          entityList.setEntities(filtered, filterMode);
+
+
+
+          uploadNodes(nodeState, visibleNodeEntities, nodeColor);
+
           uploadEdges(binaryState, visibleBinaryEdges, [0.45, 0.45, 0.55]);
+
           uploadEdges(spokeState, visibleSpokes, [0.95, 0.55, 0.1]);
-          uploadNodes(hyperState, visibleHyperedges, [0.95, 0.55, 0.1]);
+
+          uploadNodes(hyperState, visibleHyperedges, hyperColor);
+
           results.culling = {
+
             nodes: visibleNodeEntities.length,
+
             binaryEdges: visibleBinaryEdges.length,
+
             hyperedges: visibleHyperedges.length,
+
             spokes: visibleSpokes.length,
+
           };
+
+          results.geometryMode = "expanded-static-buffers";
+
+          lodInfo.textContent = `LOD: individual (${visibleNodeEntities.length} nodes)`;
+
         };
+
+        };
+
         const setCamera = (program, pan) => {
+
           const camera = navigator.camera();
+
           gl.uniform2f(gl.getUniformLocation(program, "viewport"), canvas.width, canvas.height);
+
           gl.uniform1f(gl.getUniformLocation(program, "scale"), camera.scale);
+
           gl.uniform2f(gl.getUniformLocation(program, "pan"), camera.pan[0], camera.pan[1]);
+
         };
+
         const drawScene = () => {
+
           const started = performance.now();
+
           refreshGeometry();
+
           gl.viewport(0, 0, canvas.width, canvas.height);
+
           gl.clearColor(0, 0, 0, 0);
+
           gl.clear(gl.COLOR_BUFFER_BIT);
+
           gl.useProgram(nodeProgram);
+
           setCamera(nodeProgram);
+
           gl.bindVertexArray(nodeState.vao);
+
           gl.drawArrays(gl.TRIANGLES, 0, visibleNodeEntities.length * 3);
+
           gl.useProgram(edgeProgram);
+
           setCamera(edgeProgram);
+
           gl.bindVertexArray(binaryState.vao);
+
           gl.drawArrays(gl.TRIANGLES, 0, visibleBinaryEdges.length * 6);
+
           gl.bindVertexArray(spokeState.vao);
+
           gl.drawArrays(gl.TRIANGLES, 0, visibleSpokes.length * 6);
+
           gl.useProgram(nodeProgram);
+
           setCamera(nodeProgram);
+
           gl.bindVertexArray(hyperState.vao);
+
           gl.drawArrays(gl.TRIANGLES, 0, visibleHyperedges.length * 3);
+
           return performance.now() - started;
+
         };
+
         const projectScreen = (screen) => {
+
           const camera = navigator.camera();
+
           return [
+
             (screen[0] - canvas.width / 2) * camera.scale + canvas.width / 2 + camera.pan[0],
+
             (screen[1] - canvas.height / 2) * camera.scale + canvas.height / 2 + camera.pan[1],
+
           ];
+
         };
+
         const readPixelAt = (screen) => {
+
           const projected = projectScreen(screen);
+
           let best = [0, 0, 0, 0];
+
           for (let dx = -1; dx <= 1; dx += 1) {
+
             for (let dy = -1; dy <= 1; dy += 1) {
+
               const sample = new Uint8Array(4);
+
               const x = Math.max(0, Math.min(canvas.width - 1, Math.round(projected[0] + dx)));
+
               const y = Math.max(0, Math.min(canvas.height - 1, Math.round(canvas.height - projected[1] + dy)));
+
               gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, sample);
+
               if (sample[3] > best[3]) best = Array.from(sample);
+
             }
+
           }
+
           return best;
+
         };
+
         const midpoint = (start, end) => [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+
         drawScene();
+
         results.stage = "pixels";
+
         results.edgePixels = {
+
           binary: readPixelAt(binaryEdges[0].center),
+
           hyperedgeCenter: readPixelAt(hyperedges[0].center),
+
           spoke: readPixelAt(midpoint(spokes[spokes.length - 1].start, spokes[spokes.length - 1].end)),
+
         };
+
         results.stage = "animation";
+
         const inspector = document.querySelector("#inspector");
+
         document.querySelectorAll("button[data-inspect]").forEach((button) => {
+
           button.addEventListener("click", () => {
+
             const started = performance.now();
+
             const id = button.dataset.inspect;
+
             const inspection = JSON.parse(wasm.inspect_render_frame_handle_json(frameHandle, JSON.stringify({ entity: id })));
+
             const key = id === "hyperedge-0000" ? "hyperedge" : id === "node-0000" ? "node" : id;
+
             results.inspections[key] = inspection;
+
             results.inspectorMs = Math.max(results.inspectorMs ?? 0, performance.now() - started);
+
             inspector.textContent = JSON.stringify(inspection, null, 2);
+
           });
+
         });
+
         window.__SCALE_NAVIGATION__ = navigator;
+
         document.querySelector("#clear-focus").addEventListener("click", () => navigator.clearFocus());
+
         results.view = navigator.getState();
+
         if (params.has("static")) {
+
           results.navigationReady = true;
+
           results.stage = "navigation";
+
           drawScene();
+
           document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+
           return;
+
         }
+
         const longTasks = results.performance.longTasks;
+
         results.performance.initializationLongTasks = [];
+
         const animationStarted = performance.now();
+
         let observer = null;
+
         if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
+
           observer = new PerformanceObserver((list) => {
+
             for (const entry of list.getEntries()) {
+
               if (entry.startTime >= animationStarted) longTasks.push(entry.duration);
+
               else results.performance.initializationLongTasks.push(entry.duration);
+
             }
+
           });
+
           observer.observe({ entryTypes: ["longtask"] });
+
         }
+
         const intervals = [];
+
         const drawTimes = results.performance.drawTimes;
+
         let previousTimestamp = null;
+
         for (let frameIndex = 0; frameIndex < config.measuredFrames + 15; frameIndex += 1) {
+
           results.liveFrame = frameIndex;
+
           const timestamp = await new Promise(requestAnimationFrame);
+
           navigator.setPan([
+
             Math.sin(frameIndex / 30) * 12,
+
             Math.cos(frameIndex / 30) * 12,
+
           ]);
+
           const drawMs = drawScene();
+
           if (frameIndex >= 15) {
+
             if (previousTimestamp !== null) intervals.push(timestamp - previousTimestamp);
+
             drawTimes.push(drawMs);
+
           }
+
           previousTimestamp = timestamp;
+
         }
+
         observer?.disconnect();
+
         const meanMs = intervals.reduce((sum, value) => sum + value, 0) / intervals.length;
+
         Object.assign(results.performance, {
+
           frames: intervals.length,
+
           intervals,
+
           p50Ms: percentile(intervals, 0.5),
+
           p95Ms: percentile(intervals, 0.95),
+
           p99Ms: percentile(intervals, 0.99),
+
           maxMs: Math.max(...intervals),
+
           fps: 1000 / meanMs,
+
           drawP95Ms: percentile(drawTimes, 0.95),
+
           drawMaxMs: Math.max(...drawTimes),
+
         });
+
         results.glError = gl.getError();
+
         results.flags = {
+
           counts: results.counts.nodes === 1024
+
             && results.counts.binaryEdges === 2048
+
             && results.counts.hyperedges === 64
+
             && results.counts.spokes === 257
+
             && results.counts.primitives === 3393,
+
           firstFrame: frameMs <= config.budgetsMs.firstFrame,
+
           frameP95: results.performance.p95Ms <= config.budgetsMs.frameP95,
+
           frameP99: results.performance.p99Ms <= config.budgetsMs.frameP99,
+
           drawP95: results.performance.drawP95Ms <= config.budgetsMs.drawP95,
+
           inspector: results.inspectorMs <= config.budgetsMs.inspector
+
             && results.inspections.node?.record?.id === "node-0000"
+
             && results.inspections.hyperedge?.record?.source_ids?.includes("edge-0000-01"),
+
           pixels: ["binary", "hyperedgeCenter", "spoke"].every((key) => results.edgePixels[key][3] > 0),
+
           longTasks: longTasks.length === 0,
+
           cacheBounded: workerCache.stats().bytes <= workerCache.stats().budgetBytes,
+
           glError: results.glError === gl.NO_ERROR,
+
         };
+
         results.pass = Object.values(results.flags).every(Boolean);
+
         document.querySelector("#summary").textContent =
+
           "1024 nodes + 2048 binary edges + 64 hyperedges; " + results.performance.frames
+
           + " live frames at " + results.performance.fps.toFixed(1) + " fps, p95 "
+
           + results.performance.p95Ms.toFixed(1) + " ms.";
+
         document.querySelector("#results").textContent = JSON.stringify(results, null, 2);
+
       }
 
+
+
       main().catch(fail);
+
     </script>
+
   </body>
+
 </html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
