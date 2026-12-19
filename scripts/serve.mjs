@@ -1,4 +1,4 @@
-﻿// Serve the browser workbench proof page.
+// Serve the browser workbench proof page.
 //
 // The page imports PGlite from the node_modules install and the wasm module
 // from the generated package directory.
@@ -39,17 +39,22 @@ function resolveAsset(urlPath) {
   if (urlPath === '/navigation.mjs') return join(webDir, 'navigation.mjs')
   if (urlPath === '/projection.mjs') return join(webDir, 'projection.mjs')
   if (urlPath === '/projection_worker.mjs') return join(webDir, 'projection_worker.mjs')
+  if (urlPath === '/viewport_planner.mjs') return join(webDir, 'viewport_planner.mjs')
+  if (urlPath === '/worker_cache.mjs') return join(webDir, 'worker_cache.mjs')
+  if (urlPath === '/request_queue.mjs') return join(webDir, 'request_queue.mjs')
+  if (urlPath === '/event_watermark.mjs') return join(webDir, 'event_watermark.mjs')
   if (urlPath === '/webgl_layout_worker.js') return join(webDir, 'webgl_layout_worker.js')
   if (urlPath === '/tutorial.html') return join(webDir, 'tutorial.html')
   if (urlPath.startsWith('/assets/')) return join(repoRoot, 'doc', 'assets', basename(urlPath))
   if (urlPath.startsWith('/pkg/')) return join(webDir, 'pkg', urlPath.slice('/pkg/'.length))
   if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
   if (urlPath.startsWith('/vendor/htmx/')) return join(htmxDist, urlPath.slice('/vendor/htmx/'.length))
-  return null
+    return null
 }
 
 const server = createServer(async (request, response) => {
   const urlPath = new URL(request.url, 'http://localhost').pathname
+  if (urlPath === '/favicon.ico') { response.writeHead(204).end(); return }
   const asset = resolveAsset(urlPath)
   if (!asset) {
     response.writeHead(404).end('not found')
@@ -72,3 +77,4 @@ const server = createServer(async (request, response) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`workbench proof page: http://127.0.0.1:${port}/browser_test.html`)
 })
+

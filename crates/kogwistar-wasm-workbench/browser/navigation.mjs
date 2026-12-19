@@ -1,4 +1,4 @@
-export function createGraphNavigator({ canvas, frame, onChange }) {
+export function createGraphNavigator({ canvas, frame, onChange, onViewChange }) {
   const basePositions = new Map(frame.entities.map((entity) => [entity.id, entity.screen_position]));
   const stablePositions = new Map(basePositions);
   const edgeById = new Map(frame.edges.map((edge) => [edge.id, edge]));
@@ -64,6 +64,7 @@ export function createGraphNavigator({ canvas, frame, onChange }) {
       -(target[1] - canvas.height / 2) * view.scale,
     ];
     onChange();
+    onViewChange?.(view.scale, [...view.pan]);
     return true;
   };
   const clearFocus = () => {
@@ -75,10 +76,12 @@ export function createGraphNavigator({ canvas, frame, onChange }) {
     }
     previousView = null;
     onChange();
+    onViewChange?.(view.scale, [...view.pan]);
   };
   const setPan = (pan) => {
     view.pan = [...pan];
     onChange(false);
+    onViewChange?.(view.scale, [...view.pan]);
   };
   const setLayoutPositions = (entries) => {
     if (!Array.isArray(entries) || entries.length > basePositions.size) {
@@ -202,6 +205,7 @@ export function createGraphNavigator({ canvas, frame, onChange }) {
     ];
     view.scale = nextScale;
     onChange(false);
+    onViewChange?.(view.scale, [...view.pan]);
     event.preventDefault();
   }, { passive: false });
   canvas.addEventListener("dblclick", (event) => {

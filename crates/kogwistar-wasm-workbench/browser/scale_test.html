@@ -43,6 +43,9 @@
     <script type="module">
       import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
       import { createGraphNavigator } from "/navigation.mjs";
+import { createViewportPlanner } from "/viewport_planner.mjs";
+import { createWorkerCache } from "/worker_cache.mjs";
+import { createRequestQueue } from "/request_queue.mjs";
 
       const params = new URLSearchParams(location.search);
       const config = {
@@ -62,6 +65,19 @@
       };
       window.__SCALE_RESULTS__ = results;
       const canvas = document.querySelector("#canvas");
+const viewportPlanner = createViewportPlanner({ canvas, scale: config.scale, pan: [0, 0] });
+const workerCache = createWorkerCache({ budgetBytes: 50 * 1024 * 1024 });
+
+const fetchRegion = async (key, { signal }) => {
+  const [, zoom, col, row] = key.split(":").map(Number);
+  const zoomScale = Math.pow(2, zoom);
+  const size = viewportPlanner.regionSizeAt(zoomScale);
+  const worldX = col * size;
+  const worldY = row * size;
+  return { key, zoom, col, row, worldX, worldY, size, fetchedAt: performance.now() };
+};
+
+const requestQueue = createRequestQueue({ fetchRegion, maxConcurrency: 4 });
 
       function fail(error) {
         results.error = String(error);
@@ -127,6 +143,25 @@ const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
             geometryDirty = true;
             if (layoutChanged) layoutVersion += 1;
             results.view = navigator.getState();
+            const camera = navigator.camera();
+            viewportPlanner.scale = camera.scale;
+            viewportPlanner.pan = camera.pan;
+            const visibleKeys = viewportPlanner.regionKeysForViewport();
+            const prefetchKeys = viewportPlanner.prefetchKeys();
+            for (const key of visibleKeys) {
+              if (!workerCache.has(key)) {
+                requestQueue.enqueue(key, { priority: 0 }).then(data => {
+                  workerCache.set(key, data, { priority: 0 });
+                });
+              }
+            }
+            for (const key of prefetchKeys) {
+              if (!workerCache.has(key)) {
+                requestQueue.enqueue(key, { priority: 1 }).then(data => {
+                  workerCache.set(key, data, { priority: 1 });
+                });
+              }
+            }
             if (params.has("static")) drawScene();
           },
         });
@@ -535,6 +570,7 @@ void main() {
             && results.inspections.hyperedge?.record?.source_ids?.includes("edge-0000-01"),
           pixels: ["binary", "hyperedgeCenter", "spoke"].every((key) => results.edgePixels[key][3] > 0),
           longTasks: longTasks.length === 0,
+          cacheBounded: workerCache.stats().bytes <= workerCache.stats().budgetBytes,
           glError: results.glError === gl.NO_ERROR,
         };
         results.pass = Object.values(results.flags).every(Boolean);
