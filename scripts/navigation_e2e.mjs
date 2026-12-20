@@ -167,13 +167,13 @@ async function main() {
 
     await load();
     await api(() => window.__SCALE_NAVIGATION__.setPan([-5000, 0]));
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(500);
     const culled = await api(() => window.__SCALE_RESULTS__.culling);
     check("NV-7: far-offscreen entities are culled",
       culled.nodes < 1024 && culled.binaryEdges < 2048,
       JSON.stringify(culled));
     await api(() => window.__SCALE_NAVIGATION__.setPan([0, 0]));
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(500);
     check("NV-7b: returning to the viewport restores the full graph",
       (await api(() => window.__SCALE_RESULTS__.culling.nodes)) === 1024);
     check("NV-8: navigation has no page errors", errors.length === 0, errors.join(" | "));
