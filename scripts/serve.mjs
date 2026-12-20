@@ -6,6 +6,7 @@
 // Usage: node scripts/serve.mjs [--port 8000]
 
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,7 +48,14 @@ function resolveAsset(urlPath) {
   if (urlPath === '/event_watermark.mjs') return join(webDir, 'event_watermark.mjs')
   if (urlPath === '/webgl_layout_worker.js') return join(webDir, 'webgl_layout_worker.js')
   if (urlPath === '/tutorial.html') return join(webDir, 'tutorial.html')
-  if (urlPath.startsWith('/assets/')) return join(repoRoot, 'doc', 'assets', basename(urlPath))
+  if (urlPath.startsWith('/assets/')) {
+    const filename = basename(urlPath)
+    const browserAsset = join(webDir, 'assets', filename)
+    const documentAsset = join(repoRoot, 'doc', 'assets', filename)
+    if (existsSync(documentAsset)) return documentAsset
+    if (existsSync(browserAsset)) return browserAsset
+    return documentAsset
+  }
   if (urlPath.startsWith('/pkg/')) return join(webDir, 'pkg', urlPath.slice('/pkg/'.length))
   if (urlPath.startsWith('/vendor/pglite/')) return join(pgliteDist, urlPath.slice('/vendor/pglite/'.length))
   if (urlPath.startsWith('/vendor/htmx/')) return join(htmxDist, urlPath.slice('/vendor/htmx/'.length))
