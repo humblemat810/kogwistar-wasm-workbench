@@ -463,7 +463,7 @@ void main() {
         results.stage = "initial-draw";
         const refreshGeometry = () => {
           const now = performance.now();
-          if (!geometryDirty || now - lastGeometryRefresh < 200) return;
+          if (!geometryDirty || now - lastGeometryRefresh < 50) return;
           geometryDirty = false;
           lastGeometryRefresh = now;
           const camera = navigator.camera();
