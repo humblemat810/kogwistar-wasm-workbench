@@ -15,6 +15,11 @@ const mime = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
 function resolveAsset(path) {
   if (path === "/" || path === "/scale_test.html") return join(webDir, "scale_test.html");
   if (path === "/navigation.mjs") return join(webDir, "navigation.mjs");
+  if (path === "/lod.mjs") return join(webDir, "lod.mjs");
+  if (path === "/entity_list.mjs") return join(webDir, "entity_list.mjs");
+  if (path === "/viewport_planner.mjs") return join(webDir, "viewport_planner.mjs");
+  if (path === "/worker_cache.mjs") return join(webDir, "worker_cache.mjs");
+  if (path === "/request_queue.mjs") return join(webDir, "request_queue.mjs");
   if (path === "/projection.mjs") return join(webDir, "projection.mjs");
   if (path === "/projection_worker.mjs") return join(webDir, "projection_worker.mjs");
   if (path.startsWith("/pkg/")) return join(webDir, "pkg", path.slice(5));

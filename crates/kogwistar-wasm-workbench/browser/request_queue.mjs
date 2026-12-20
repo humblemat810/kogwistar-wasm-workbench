@@ -31,7 +31,7 @@ export function createRequestQueue({ fetchRegion, maxConcurrency = 4 } = {}) {
     return promise;
   };
 
-  const drain = async () => {
+  const drain = () => {
     while (running < maxConcurrency && pending.size > 0) {
       // Pick highest priority (lowest number)
       let bestKey = null;
@@ -47,29 +47,24 @@ export function createRequestQueue({ fetchRegion, maxConcurrency = 4 } = {}) {
       const item = pending.get(bestKey);
       pending.delete(bestKey);
       running += 1;
+      inFlight.set(bestKey, item.promise);
 
-      const p = (async () => {
+      void (async () => {
         try {
           const data = await fetchRegion(bestKey, { signal: item.signal });
-          if (!item.signal.aborted) {
-            inFlight.delete(bestKey);
-            controllers.delete(bestKey);
-            running -= 1;
-            resolve(data);
-          } else {
-            running -= 1;
-            reject(new Error('aborted'));
-          }
+          inFlight.delete(bestKey);
+          controllers.delete(bestKey);
+          running -= 1;
+          if (!item.signal.aborted) item.resolve(data);
+          else item.reject(new Error('aborted'));
         } catch (err) {
           inFlight.delete(bestKey);
           controllers.delete(bestKey);
           running -= 1;
-          if (!item.signal.aborted) reject(err);
+          if (!item.signal.aborted) item.reject(err);
         }
+        drain();
       })();
-
-      inFlight.set(bestKey, p);
-      await p;
     }
   };
 

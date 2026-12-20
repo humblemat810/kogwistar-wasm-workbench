@@ -1,5 +1,5 @@
 ﻿// Viewport planner: computes visible world-space rectangle and region keys.
-// Region key format: r{zoomBucket}:{col}:{row}
+// Region key format: r:{zoomBucket}:{col}:{row}
 
 export function createViewportPlanner({ canvas, scale, pan, baseRegionSize = 60 }) {
   const worldBounds = () => {
@@ -30,7 +30,7 @@ export function createViewportPlanner({ canvas, scale, pan, baseRegionSize = 60 
     const keys = new Set();
     for (let c = startCol; c <= endCol; c += 1) {
       for (let r = startRow; r <= endRow; r += 1) {
-        keys.add(::);
+        keys.add(`r:${z}:${c}:${r}`);
       }
     }
     return keys;
@@ -42,7 +42,7 @@ export function createViewportPlanner({ canvas, scale, pan, baseRegionSize = 60 
     const z = zoomBucket(scale);
     const col = Math.floor(x / size);
     const row = Math.floor(y / size);
-    return ::;
+    return `r:${z}:${col}:${row}`;
   };
 
   // Adjacent (prefetch) keys: the ring one cell beyond the visible set.
@@ -60,7 +60,7 @@ export function createViewportPlanner({ canvas, scale, pan, baseRegionSize = 60 
     const ring = new Set();
     for (let c = startCol; c <= endCol; c += 1) {
       for (let r = startRow; r <= endRow; r += 1) {
-        const key = ::;
+        const key = `r:${z}:${c}:${r}`;
         if (!visible.has(key)) ring.add(key);
       }
     }
