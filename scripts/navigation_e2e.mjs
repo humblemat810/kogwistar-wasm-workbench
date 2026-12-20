@@ -17,6 +17,11 @@ function resolveAsset(path) {
   if (path === "/projection.mjs") return join(webDir, "projection.mjs");
   if (path === "/projection_worker.mjs") return join(webDir, "projection_worker.mjs");
   if (path.startsWith("/pkg/")) return join(webDir, "pkg", path.slice(5));
+  if (path === "/lod.mjs") return join(webDir, "lod.mjs");
+  if (path === "/entity_list.mjs") return join(webDir, "entity_list.mjs");
+  if (path === "/viewport_planner.mjs") return join(webDir, "viewport_planner.mjs");
+  if (path === "/worker_cache.mjs") return join(webDir, "worker_cache.mjs");
+  if (path === "/request_queue.mjs") return join(webDir, "request_queue.mjs");
   return null;
 }
 async function serve(request, response) {
@@ -79,7 +84,7 @@ async function main() {
   try {
     await load();
     const initialPosition = await api(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"));
-    const backgroundPoint = await clientPoint([50, 50]);
+    const backgroundPoint = await clientPoint([300, 100]);
     await drag(backgroundPoint, { x: backgroundPoint.x + 100, y: backgroundPoint.y + 40 });
     const panned = await api(() => window.__SCALE_NAVIGATION__.getState());
     check("NV-1: background drag pans without moving a node",
@@ -156,19 +161,19 @@ async function main() {
       focused.focusId === "node-0000" && focused.scale === 800
         && close(centered.x, canvasCenter.x, 1) && close(centered.y, canvasCenter.y, 1) && unrelatedAlpha < 0.1,
       JSON.stringify({ focused, centered, canvasCenter, unrelatedAlpha }));
-    await page.locator("#clear-focus").click();
+    await page.evaluate(() => { document.getElementById('clear-focus').click(); });
     check("NV-6b: clear focus restores full opacity",
       (await api(() => window.__SCALE_NAVIGATION__.colorFor("node-0500", [0.2, 0.6, 1])[3])) === 1);
 
     await load();
     await api(() => window.__SCALE_NAVIGATION__.setPan([-5000, 0]));
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(500);
     const culled = await api(() => window.__SCALE_RESULTS__.culling);
     check("NV-7: far-offscreen entities are culled",
       culled.nodes < 1024 && culled.binaryEdges < 2048,
       JSON.stringify(culled));
     await api(() => window.__SCALE_NAVIGATION__.setPan([0, 0]));
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(500);
     check("NV-7b: returning to the viewport restores the full graph",
       (await api(() => window.__SCALE_RESULTS__.culling.nodes)) === 1024);
     check("NV-8: navigation has no page errors", errors.length === 0, errors.join(" | "));

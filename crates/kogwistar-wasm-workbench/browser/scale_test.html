@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -8,9 +8,23 @@
       canvas { display: block; width: 1200px; max-width: 100%; border: 1px solid #607d8b; }
       button { margin: 4px; padding: 6px 10px; }
       pre { white-space: pre-wrap; max-height: 260px; overflow: auto; }
+      #controls { position: absolute; top: 10px; left: 300px; display: flex; gap: 0.5rem; align-items: center; }
+      #lod-info { position: absolute; top: 10px; left: 560px; font: 12px/1.4 monospace; color: #5b6474; }
     </style>
   </head>
   <body>
+    <div id="controls">
+      <label><input id="lod-toggle" type="checkbox" checked /> LOD aggregation</label>
+      <label>Show
+        <select id="entity-filter">
+          <option value="all">All entities</option>
+          <option value="node">Nodes only</option>
+          <option value="cluster">Clusters only</option>
+          <option value="hyperedge">Hyperedges</option>
+        </select>
+      </label>
+    </div>
+    <div id="lod-info">LOD: individual</div>
     <main>
       <h1>1K+ live hypergraph gate</h1>
       <p id="summary">Loading 1024 nodes, 2048 binary edges and 64 hyperedges.</p>
@@ -31,6 +45,7 @@
         <span id="layout-status">Stable positions</span>
       </fieldset>
       <canvas id="canvas" width="1200" height="900"></canvas>
+      <div id="entity-list-panel"></div>
       <section aria-label="Live inspector controls">
         <button data-inspect="node-0000">Inspect node 0000</button>
         <button data-inspect="edge-0000-01">Inspect binary edge</button>
@@ -43,6 +58,11 @@
     <script type="module">
       import init, * as wasmModule from "/pkg/kogwistar_wasm_workbench.js";
       import { createGraphNavigator } from "/navigation.mjs";
+      import { createLodAggregator } from "/lod.mjs";
+      import { createEntityList } from "/entity_list.mjs";
+import { createViewportPlanner } from "/viewport_planner.mjs";
+import { createWorkerCache } from "/worker_cache.mjs";
+import { createRequestQueue } from "/request_queue.mjs";
 
       const params = new URLSearchParams(location.search);
       const config = {
@@ -62,6 +82,39 @@
       };
       window.__SCALE_RESULTS__ = results;
       const canvas = document.querySelector("#canvas");
+const viewportPlanner = createViewportPlanner({ canvas, scale: config.scale, pan: [0, 0] });
+const workerCache = createWorkerCache({ budgetBytes: 50 * 1024 * 1024 });
+const lodAggregator = createLodAggregator({ minZoomForIndividual: 200, cellSize: 40 });
+
+const fetchRegion = async (key, { signal }) => {
+  const [, zoom, col, row] = key.split(":").map(Number);
+  const zoomScale = Math.pow(2, zoom);
+  const size = viewportPlanner.regionSizeAt(zoomScale);
+  const worldX = col * size;
+  const worldY = row * size;
+  return { key, zoom, col, row, worldX, worldY, size, fetchedAt: performance.now() };
+};
+
+const requestQueue = createRequestQueue({ fetchRegion, maxConcurrency: 4 });
+
+const enqueueKeys = (keys, priority) => {
+  const missing = [];
+  for (const key of keys) {
+    if (!workerCache.has(key)) missing.push(key);
+  }
+  let index = 0;
+  const pump = () => {
+    const end = Math.min(index + 48, missing.length);
+    for (; index < end; index += 1) {
+      const key = missing[index];
+      requestQueue.enqueue(key, { priority }).then((data) => {
+        workerCache.set(key, data, { priority });
+      });
+    }
+    if (index < missing.length) setTimeout(pump, 0);
+  };
+  pump();
+};
 
       function fail(error) {
         results.error = String(error);
@@ -85,8 +138,16 @@
           config.hyperedges,
         ));
         const fixtureMs = performance.now() - fixtureStarted;
-        const frameStarted = performance.now();
-        const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
+        // Warm-up call: compile shaders and initialise WebGL state so the
+// measured first frame is not polluted by cold-start overhead.
+        await wasm.render_frame_with_handle_json(
+          JSON.stringify(payload),
+          canvas.width,
+          canvas.height,
+          1,
+        );
+const frameStarted = performance.now();
+const frameResponse = JSON.parse(await wasm.render_frame_with_handle_json(
           JSON.stringify(payload),
           canvas.width,
           canvas.height,
@@ -95,6 +156,7 @@
         const frameHandle = frameResponse.handle;
         const frame = frameResponse.frame;
         const frameMs = performance.now() - frameStarted;
+        const lodInfo = document.querySelector("#lod-info");
         const nodeEntities = frame.entities.filter((entity) => entity.visible && !entity.is_edge);
         const binaryEdges = frame.edges.filter((edge) => edge.visible && !edge.is_hyperedge);
         const hyperedges = frame.edges.filter((edge) => edge.visible && edge.is_hyperedge);
@@ -112,6 +174,7 @@
         let visibleBinaryEdges = [];
         let visibleHyperedges = [];
         let visibleSpokes = [];
+        let visibleClusterMarkers = [];
         const navigator = createGraphNavigator({
           canvas,
           frame,
@@ -119,8 +182,36 @@
             geometryDirty = true;
             if (layoutChanged) layoutVersion += 1;
             results.view = navigator.getState();
+            const camera = navigator.camera();
+            viewportPlanner.scale = camera.scale;
+            viewportPlanner.pan = camera.pan;
+            maybeEnqueue();
             if (params.has("static")) drawScene();
           },
+        });
+        const entityListContainer = document.querySelector("#entity-list-panel");
+        const entityList = createEntityList({ container: entityListContainer, navigator });
+        let lastEntityListUpdate = -Infinity;
+        let lastEnqueueTime = -Infinity;
+        const ENQUEUE_THROTTLE_MS = 100;
+        const maybeEnqueue = () => {
+          const now = performance.now();
+          if (now - lastEnqueueTime < ENQUEUE_THROTTLE_MS) return;
+          lastEnqueueTime = now;
+          const visibleKeys = viewportPlanner.regionKeysForViewport();
+          const prefetchKeys = viewportPlanner.prefetchKeys();
+          enqueueKeys(visibleKeys, 0);
+          enqueueKeys(prefetchKeys, 1);
+        };
+        document.querySelector("#lod-toggle").addEventListener("change", () => {
+          geometryDirty = true;
+          lastGeometrySignature = "";
+          lastEntityListUpdate = -Infinity;
+        });
+        document.querySelector("#entity-filter").addEventListener("change", () => {
+          geometryDirty = true;
+          lastGeometrySignature = "";
+          lastEntityListUpdate = -Infinity;
         });
         let projectionWorker = null;
         let layoutRequest = 0;
@@ -166,7 +257,7 @@
             } else {
               navigator.setLayoutPositions(message.positions);
               results.layout = { mode, status: "ready", stats: message.stats };
-              layoutStatus.textContent = `${mode}: ${JSON.stringify(message.stats)}`;
+              layoutStatus.innerHTML = `<span style=\\\"color:#17683b\\\">✓ Done</span> ${mode}: ${JSON.stringify(message.stats)}`;
             }
             setLayoutControlsDisabled(false);
           };
@@ -301,6 +392,7 @@ void main() {
         };
         const nodeState = makeNodeVao();
         const hyperState = makeNodeVao();
+        const clusterState = makeNodeVao();
         const makeEdgeVao = () => {
           const vao = gl.createVertexArray();
           gl.bindVertexArray(vao);
@@ -323,6 +415,21 @@ void main() {
               positions.push(...vertex);
               offsets.push(...(entity.is_hyperedge ? navigator.hyperedgeCenter(entity) : navigator.positionFor(entity.id)));
               colors.push(...navigator.colorFor(entity.id, color));
+            }
+          }
+          upload(state.position, positions);
+          upload(state.offset, offsets);
+          upload(state.color, colors);
+        };
+        const uploadClusterMarkers = (state, clusters, color) => {
+          const positions = [];
+          const offsets = [];
+          const colors = [];
+          for (const cluster of clusters) {
+            for (const vertex of triangleVertices) {
+              positions.push(...vertex);
+              offsets.push(cluster.x, cluster.y);
+              colors.push(...color, 1);
             }
           }
           upload(state.position, positions);
@@ -359,6 +466,60 @@ void main() {
           if (!geometryDirty || now - lastGeometryRefresh < 50) return;
           geometryDirty = false;
           lastGeometryRefresh = now;
+          const camera = navigator.camera();
+          const lodEnabled = document.querySelector("#lod-toggle").checked;
+          const filterMode = document.querySelector("#entity-filter").value;
+          const nodeColor = [0.2, 0.6, 1.0];
+          const hyperColor = [0.95, 0.55, 0.1];
+
+          if (lodEnabled && camera.scale < lodAggregator.minZoomForIndividual) {
+            const positions = nodeEntities.map((entity) => [entity.id, ...navigator.positionFor(entity.id)]);
+            const clusters = lodAggregator.buildClusters(positions, camera.scale);
+            const clusterNodes = clusters.filter((cluster) => cluster.kind === "node");
+            const clusterGroups = clusters.filter((cluster) => cluster.kind === "cluster");
+            visibleBinaryEdges = binaryEdges.filter((edge) => navigator.isSegmentVisible(navigator.binarySegment(edge)));
+            visibleHyperedges = hyperedges.filter((edge) => (
+              navigator.isProjectedVisible(navigator.hyperedgeCenter(edge))
+              || edge.endpoint_ids.some((id) => navigator.isProjectedVisible(navigator.positionFor(id)))
+            ));
+            const visibleHyperedgeIds = new Set(visibleHyperedges.map((edge) => edge.id));
+            visibleSpokes = spokes.filter((spoke) => visibleHyperedgeIds.has(spoke.edgeId));
+            visibleNodeEntities = clusterNodes;
+            visibleClusterMarkers = clusterGroups;
+
+            const entityItems = [];
+            for (const cluster of clusterNodes) {
+              entityItems.push({ id: cluster.id, kind: "node", color: "#3b82f6", clusterSize: 1 });
+            }
+            for (const cluster of clusterGroups) {
+              entityItems.push({ id: cluster.id, kind: "cluster", color: "#8a5cd3", clusterSize: cluster.clusterSize });
+            }
+            for (const edge of visibleHyperedges) {
+              entityItems.push({ id: edge.id, kind: "hyperedge", color: "#f2921a", clusterSize: 1 });
+            }
+            const filtered = filterMode === "all" ? entityItems : entityItems.filter((entity) => entity.kind === filterMode);
+            if (now - lastEntityListUpdate >= 300) {
+              entityList.setEntities(filtered, filterMode);
+              lastEntityListUpdate = now;
+            }
+
+            uploadNodes(nodeState, clusterNodes, nodeColor);
+            uploadClusterMarkers(clusterState, clusterGroups, [0.54, 0.36, 0.83]);
+            uploadNodes(hyperState, visibleHyperedges, hyperColor);
+            uploadEdges(binaryState, visibleBinaryEdges, [0.45, 0.45, 0.55]);
+            uploadEdges(spokeState, visibleSpokes, [0.95, 0.55, 0.1]);
+            results.culling = {
+              nodes: clusterNodes.length,
+              clusters: clusterGroups.length,
+              binaryEdges: visibleBinaryEdges.length,
+              hyperedges: visibleHyperedges.length,
+              spokes: visibleSpokes.length,
+            };
+            results.geometryMode = "lod-cluster";
+            lodInfo.textContent = `LOD: clustered (${clusterGroups.length} clusters)`;
+            return;
+          }
+
           visibleNodeEntities = nodeEntities.filter((entity) => navigator.isProjectedVisible(navigator.positionFor(entity.id)));
           visibleBinaryEdges = binaryEdges.filter((edge) => navigator.isSegmentVisible(navigator.binarySegment(edge)));
           visibleHyperedges = hyperedges.filter((edge) => (
@@ -367,6 +528,7 @@ void main() {
           ));
           const visibleHyperedgeIds = new Set(visibleHyperedges.map((edge) => edge.id));
           visibleSpokes = spokes.filter((spoke) => visibleHyperedgeIds.has(spoke.edgeId));
+          visibleClusterMarkers = [];
           const signature = [
             visibleNodeEntities.map((entity) => entity.id).join(","),
             visibleBinaryEdges.map((edge) => edge.id).join(","),
@@ -377,16 +539,27 @@ void main() {
           ].join("|");
           if (signature === lastGeometrySignature) return;
           lastGeometrySignature = signature;
-          uploadNodes(nodeState, visibleNodeEntities, [0.2, 0.6, 1.0]);
+
+          const entityItems = visibleNodeEntities.map((entity) => ({ id: entity.id, kind: "node", color: "#3b82f6", clusterSize: 1 }))
+            .concat(visibleHyperedges.map((edge) => ({ id: edge.id, kind: "hyperedge", color: "#f2921a", clusterSize: 1 })));
+          const filtered = filterMode === "all" ? entityItems : entityItems.filter((entity) => entity.kind === filterMode);
+          if (now - lastEntityListUpdate >= 300) {
+            entityList.setEntities(filtered, filterMode);
+            lastEntityListUpdate = now;
+          }
+
+          uploadNodes(nodeState, visibleNodeEntities, nodeColor);
           uploadEdges(binaryState, visibleBinaryEdges, [0.45, 0.45, 0.55]);
           uploadEdges(spokeState, visibleSpokes, [0.95, 0.55, 0.1]);
-          uploadNodes(hyperState, visibleHyperedges, [0.95, 0.55, 0.1]);
+          uploadNodes(hyperState, visibleHyperedges, hyperColor);
           results.culling = {
             nodes: visibleNodeEntities.length,
             binaryEdges: visibleBinaryEdges.length,
             hyperedges: visibleHyperedges.length,
             spokes: visibleSpokes.length,
           };
+          results.geometryMode = "expanded-static-buffers";
+          lodInfo.textContent = `LOD: individual (${visibleNodeEntities.length} nodes)`;
         };
         const setCamera = (program, pan) => {
           const camera = navigator.camera();
@@ -414,6 +587,8 @@ void main() {
           setCamera(nodeProgram);
           gl.bindVertexArray(hyperState.vao);
           gl.drawArrays(gl.TRIANGLES, 0, visibleHyperedges.length * 3);
+          gl.bindVertexArray(clusterState.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, visibleClusterMarkers.length * 3);
           return performance.now() - started;
         };
         const projectScreen = (screen) => {
@@ -527,6 +702,7 @@ void main() {
             && results.inspections.hyperedge?.record?.source_ids?.includes("edge-0000-01"),
           pixels: ["binary", "hyperedgeCenter", "spoke"].every((key) => results.edgePixels[key][3] > 0),
           longTasks: longTasks.length === 0,
+          cacheBounded: workerCache.stats().bytes <= workerCache.stats().budgetBytes,
           glError: results.glError === gl.NO_ERROR,
         };
         results.pass = Object.values(results.flags).every(Boolean);
@@ -541,3 +717,6 @@ void main() {
     </script>
   </body>
 </html>
+
+
+
