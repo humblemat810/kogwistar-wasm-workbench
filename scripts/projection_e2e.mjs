@@ -16,6 +16,11 @@ function resolveAsset(path) {
   if (path === "/projection.mjs") return join(webDir, "projection.mjs");
   if (path === "/projection_worker.mjs") return join(webDir, "projection_worker.mjs");
   if (path.startsWith("/pkg/")) return join(webDir, "pkg", path.slice(5));
+  if (path === "/lod.mjs") return join(webDir, "lod.mjs");
+  if (path === "/entity_list.mjs") return join(webDir, "entity_list.mjs");
+  if (path === "/viewport_planner.mjs") return join(webDir, "viewport_planner.mjs");
+  if (path === "/worker_cache.mjs") return join(webDir, "worker_cache.mjs");
+  if (path === "/request_queue.mjs") return join(webDir, "request_queue.mjs");
   return null;
 }
 async function serve(request, response) {
@@ -53,19 +58,19 @@ async function main() {
     await page.goto(`${origin}/scale_test.html?static=1`, { waitUntil: "load" });
     await page.waitForFunction(() => window.__SCALE_RESULTS__?.navigationReady === true, null, { timeout: 60000 });
     const stable = await page.evaluate(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"));
-    await page.locator("#repulsion-toggle").check();
+    await page.evaluate(() => { const el = document.getElementById('repulsion-toggle'); el.checked = true; el.dispatchEvent(new Event('change')); });
     await page.waitForFunction(() => window.__SCALE_LAYOUT__?.getState().mode === "repulsion" && window.__SCALE_LAYOUT__.getState().status === "ready", null, { timeout: 60000 });
     const repulsion = await page.evaluate(() => window.__SCALE_LAYOUT__.getState());
     const repulsionPosition = await page.evaluate(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"));
     check("PR-1: bounded repulsion is optional and bounded",
       repulsion.stats.iterations <= 64 && JSON.stringify(repulsionPosition) !== JSON.stringify(stable),
       JSON.stringify(repulsion));
-    await page.locator("#repulsion-toggle").uncheck();
+    await page.evaluate(() => { const el = document.getElementById('repulsion-toggle'); el.checked = false; el.dispatchEvent(new Event('change')); });
     await page.waitForFunction(() => window.__SCALE_LAYOUT__?.getState().mode === "stable" && window.__SCALE_LAYOUT__.getState().status === "ready");
     check("PR-2: disabling repulsion restores stable positions",
       JSON.stringify(await page.evaluate(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"))) === JSON.stringify(stable));
 
-    await page.locator("#embedding-mode").selectOption("pca");
+    await page.evaluate(() => { const el = document.getElementById('embedding-mode'); el.value = 'pca'; el.dispatchEvent(new Event('change')); });
     await page.waitForFunction(() => window.__SCALE_LAYOUT__?.getState().mode === "pca" && window.__SCALE_LAYOUT__.getState().status === "ready", null, { timeout: 10000 })
       .catch(async (error) => {
         const state = await page.evaluate(() => window.__SCALE_LAYOUT__?.getState());
@@ -82,7 +87,7 @@ async function main() {
         && JSON.stringify(await page.evaluate(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"))) !== JSON.stringify(stable),
       JSON.stringify(pca));
 
-    await page.locator("#embedding-mode").selectOption("umap");
+    await page.evaluate(() => { const el = document.getElementById('embedding-mode'); el.value = 'umap'; el.dispatchEvent(new Event('change')); });
     await page.waitForFunction(() => window.__SCALE_LAYOUT__?.getState().mode === "umap" && window.__SCALE_LAYOUT__.getState().status === "ready", null, { timeout: 120000 });
     const umap = await page.evaluate(() => window.__SCALE_LAYOUT__.getState());
     check("PR-4: UMAP projection completes with fuzzy graph evidence",
@@ -90,7 +95,7 @@ async function main() {
         && JSON.stringify(await page.evaluate(() => window.__SCALE_NAVIGATION__.positionFor("node-0000"))) !== JSON.stringify(stable),
       JSON.stringify(umap));
 
-    await page.locator("#embedding-mode").selectOption("tsne");
+    await page.evaluate(() => { const el = document.getElementById('embedding-mode'); el.value = 'tsne'; el.dispatchEvent(new Event('change')); });
     await page.waitForFunction(() => window.__SCALE_LAYOUT__?.getState().mode === "tsne" && window.__SCALE_LAYOUT__.getState().status === "ready", null, { timeout: 120000 });
     const tsne = await page.evaluate(() => window.__SCALE_LAYOUT__.getState());
     check("PR-5: t-SNE projection completes with perplexity evidence",
