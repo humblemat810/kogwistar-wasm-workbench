@@ -19,9 +19,10 @@ const LIST_WIDTH = 260;
 
 const STYLE = `
 .entity-list { position: absolute; top: ${LIST_TOP}px; left: ${LIST_LEFT}px; width: ${LIST_WIDTH}px; height: ${VIEWPORT_HEIGHT}px; overflow-y: auto; background: white; border: 1px solid #d9deea; border-radius: 0.5rem; box-shadow: 0 4px 12px rgba(23, 32, 51, 0.15); z-index: 10; font: 12px/1.4 system-ui, sans-serif; }
-.entity-sizer { position: relative; width: 100%; }
+.entity-sizer { position: relative; width: 100%; pointer-events: none; }
 .entity-item { position: absolute; left: 0; width: 100%; height: ${ROW_HEIGHT}px; box-sizing: border-box; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.6rem; border: none; background: transparent; color: #172033; cursor: pointer; text-align: left; border-radius: 0.35rem; font-size: 11px; }
 .entity-item.selected { background: #eef2ff; }
+.entity-item:not(.selected) { pointer-events: none; }
 .entity-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .entity-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entity-count { font-size: 10px; color: #5b6474; margin-left: auto; }
