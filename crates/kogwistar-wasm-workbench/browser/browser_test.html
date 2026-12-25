@@ -38,6 +38,11 @@ button { margin-right: .5rem; padding: .4rem .8rem; }
 <button id="provGenerateBtn" disabled>Generate answer</button>
 <button id="provValidateBtn" disabled>Validate citations</button>
 <div id="provResult"></div>
+<h3>Graph Inspect (Rust)</h3>
+<button id="fixtureBtn" disabled>Load dense fixture</button>
+<button id="renderBtn" disabled>Render frame</button>
+<button id="inspectBtn" disabled>Inspect node</button>
+<div id="graphResult"></div>
 <script type="module">
 import { PGlite } from "/vendor/pglite/index.js";
 const statusEl = document.getElementById("status");
@@ -60,6 +65,11 @@ const provPrepareBtn = document.getElementById("provPrepareBtn");
 const provFetchBtn = document.getElementById("provFetchBtn");
 const provGenerateBtn = document.getElementById("provGenerateBtn");
 const provValidateBtn = document.getElementById("provValidateBtn");
+
+const fixtureBtn = document.getElementById("fixtureBtn");
+const renderBtn = document.getElementById("renderBtn");
+const inspectBtn = document.getElementById("inspectBtn");
+let graphFrame = null;
 
 function logProv(msg, type) {
   const div = document.createElement("div");
@@ -437,6 +447,7 @@ loadBtn.addEventListener("click", async () => {
       conversationEffect,
     };
     provPrepareBtn.disabled = false;
+    fixtureBtn.disabled = false;
     provModel.addEventListener("change", () => {
       if (provModel.value === "custom") {
         provEndpoint.disabled = false;
@@ -447,6 +458,48 @@ loadBtn.addEventListener("click", async () => {
       provModel.value = "nemotron-mini";
       provEndpoint.disabled = false;
       logProv("NVIDIA NIM preset: integrate.api.nvidia.com/v1/chat/completions, model nemotron-mini. Set your NVIDIA API key above.", "info");
+    });
+    fixtureBtn.addEventListener("click", async () => {
+      try {
+        const frame = JSON.parse(await wasmModule.render_frame_json(
+          JSON.stringify({ nodes: [
+            { id: "n1", label: "Alpha", kind: "entity" },
+            { id: "n2", label: "Beta", kind: "entity" },
+            { id: "n3", label: "Gamma", kind: "hub" }
+          ], edges: [
+            { source: "n1", target: "n2", relation: "links_to" },
+            { source: "n2", target: "n3", relation: "contains" }
+          ] }),
+          800, 600, 1.0
+        ));
+        graphFrame = frame;
+        logProv(`Rendered frame: nodes=${frame.nodes?.length ?? 0} edges=${frame.edges?.length ?? 0}`, "pass");
+        renderBtn.disabled = false;
+        inspectBtn.disabled = false;
+      } catch (err) {
+        logProv("Render error: " + err, "fail");
+      }
+    });
+    renderBtn.addEventListener("click", async () => {
+      try {
+        const accessible = JSON.parse(await wasmModule.accessible_render_frame_json(
+          JSON.stringify(graphFrame)
+        ));
+        logProv(`Accessible frame: ${JSON.stringify(accessible).slice(0, 400)}`, "pass");
+      } catch (err) {
+        logProv("Accessible render error: " + err, "fail");
+      }
+    });
+    inspectBtn.addEventListener("click", async () => {
+      try {
+        const inspection = JSON.parse(await wasmModule.inspect_render_frame_json(
+          JSON.stringify(graphFrame),
+          JSON.stringify({ entity: "n1" })
+        ));
+        logProv(`Inspect n1: ${JSON.stringify(inspection).slice(0, 400)}`, "pass");
+      } catch (err) {
+        logProv("Inspect error: " + err, "fail");
+      }
     });
     log("WASM module loaded (kogwistar-wasm-workbench).", "pass");
     loadBtn.disabled = true;
