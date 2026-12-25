@@ -20,6 +20,24 @@ button { margin-right: .5rem; padding: .4rem .8rem; }
 <button id="workloadBtn" disabled>Run workload</button>
 <button id="versionBtn" disabled>Server version</button>
 <div id="results"></div>
+<h3>LLM Provider</h3>
+<label>Endpoint <input id="provEndpoint" value="http://localhost:8000/v1/chat/completions"/></label>
+<label>Model <select id="provModel">
+  <option value="kogwistar-answer">kogwistar-answer</option>
+  <option value="nemotron-mini">nemotron-mini</option>
+  <option value="llama-3.1-8b-instruct">llama-3.1-8b-instruct</option>
+  <option value="llama-3.1-70b-instruct">llama-3.1-70b-instruct</option>
+  <option value="mistral-7b-instruct">mistral-7b-instruct</option>
+  <option value="codegemma-7b">codegemma-7b</option>
+  <option value="custom">custom</option>
+</select></label>
+<button id="provNvidiaPreset" type="button">Use NVIDIA NIM preset</button>
+<label>API Key <input id="provApiKey" type="password" placeholder="optional"/></label>
+<button id="provPrepareBtn" disabled>Prepare evidence</button>
+<button id="provFetchBtn" disabled>Call LLM provider</button>
+<button id="provGenerateBtn" disabled>Generate answer</button>
+<button id="provValidateBtn" disabled>Validate citations</button>
+<div id="provResult"></div>
 <script type="module">
 import { PGlite } from "/vendor/pglite/index.js";
 const statusEl = document.getElementById("status");
@@ -30,6 +48,231 @@ const workloadBtn = document.getElementById("workloadBtn");
 const versionBtn = document.getElementById("versionBtn");
 let wasmModule = null;
 let db = null;
+let preparedState = null;
+let usedNodeIds = null;
+let providerAnswer = null;
+
+const provEndpoint = document.getElementById("provEndpoint");
+const provModel = document.getElementById("provModel");
+const provApiKey = document.getElementById("provApiKey");
+const provNvidiaPreset = document.getElementById("provNvidiaPreset");
+const provPrepareBtn = document.getElementById("provPrepareBtn");
+const provFetchBtn = document.getElementById("provFetchBtn");
+const provGenerateBtn = document.getElementById("provGenerateBtn");
+const provValidateBtn = document.getElementById("provValidateBtn");
+
+function logProv(msg, type) {
+  const div = document.createElement("div");
+  div.className = type || "info";
+  div.textContent = msg;
+  document.getElementById("provResult").appendChild(div);
+}
+
+async function callProviderFetch(instructions, input, evidenceNodes) {
+  const responseSchema = {
+    $defs: {},
+    additionalProperties: false,
+    properties: {
+      claims: {
+        items: {
+          properties: {
+            claim: { type: "string" },
+            citations: {
+              items: {
+                properties: {
+                  mention_index: { type: "integer" },
+                  source_node_id: { type: "string" },
+                  span_index: { type: "integer" }
+                },
+                required: ["source_node_id", "mention_index", "span_index"],
+                type: "object"
+              },
+              type: "array"
+            }
+          },
+          required: ["claim", "citations"],
+          type: "object"
+        },
+        type: "array"
+      },
+      reasoning: { type: "string" },
+      text: { type: "string" }
+    },
+    required: ["text", "reasoning", "claims"],
+    title: "AnswerWithCitations",
+    type: "object"
+  };
+
+  const nodeList = evidenceNodes.map(n => n.node_id).join(", ");
+  const userContent = `${input}\n\nEvidence nodes: ${nodeList}`;
+
+  const body = {
+    model: provModel.value,
+    messages: [
+      { role: "system", content: instructions || "You are a careful research assistant. Answer only from the provided evidence nodes and cite them." },
+      { role: "user", content: userContent }
+    ],
+    stream: false,
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "AnswerWithCitations",
+        strict: true,
+        schema: responseSchema
+      }
+    }
+  };
+
+  const headers = { "Content-Type": "application/json" };
+  if (provApiKey.value.trim()) headers["Authorization"] = `Bearer ${provApiKey.value}`;
+
+  const res = await fetch(provEndpoint.value, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body)
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Provider HTTP ${res.status}: ${text}`);
+  }
+
+  const data = await res.json();
+
+  let answer;
+  if (data.choices?.[0]?.message?.content) {
+    try { answer = JSON.parse(data.choices[0].message.content); }
+    catch { answer = data.choices[0].message.content; }
+  } else if (data.choices?.[0]?.message) {
+    answer = data.choices[0].message;
+  } else if (data.text) {
+    try { answer = JSON.parse(data.text); } catch { answer = { text: data.text, reasoning: "", claims: [] }; }
+  } else {
+    answer = data;
+  }
+
+  return answer;
+}
+
+provPrepareBtn.addEventListener("click", async () => {
+  try {
+    const request = {
+      executor_target: "rust-native",
+      operation: "aa_prepare",
+      op_version: "v1",
+      run_id: "runtime-run",
+      workflow_id: "agentic_answering.v2",
+      node_id: "prepare",
+      conversation_id: "conv-1",
+      turn_node_id: null,
+      token_id: "token-1",
+      parent_token_id: null,
+      step_seq: 1,
+      state: {
+        conversation_id: "conv-1",
+        run_id: "run-1",
+        run_step_seq: 2,
+        attempt_seq: 1,
+        iter_idx: 3,
+        max_candidates: 12,
+        materialize_depth: "deep",
+        prev_turn_meta_summary: {
+          prev_node_char_distance_from_last_summary: 90,
+          prev_node_distance_from_last_summary: 4,
+          tail_turn_index: 2
+        },
+        _rt_graph_scope: {
+          storage_namespace: "ns-a",
+          workspace: "ws-a",
+          graph_space: "conversation"
+        }
+      },
+      runtime_routes: []
+    };
+    const effect = JSON.parse(await wasmModule.execute_conversation_step_json(JSON.stringify(request)));
+    preparedState = effect.result?.final_state ?? effect;
+    usedNodeIds = preparedState.used_node_ids ?? [];
+    logProv(`Prepared. Evidence nodes: ${JSON.stringify(preparedState._rt?.evidence_pack?.nodes)}, used: ${JSON.stringify(usedNodeIds)}`, "pass");
+    provPrepareBtn.disabled = true;
+    provFetchBtn.disabled = false;
+  } catch (err) {
+    logProv("Prepare error: " + err, "fail");
+  }
+});
+
+provFetchBtn.addEventListener("click", async () => {
+  try {
+    const evidenceNodes = (preparedState._rt?.evidence_pack?.nodes ?? []);
+    const answer = await callProviderFetch(
+      "Answer using only the evidence nodes. Cite every claim with source_node_id.",
+      "Summarize the evidence and answer the question.",
+      evidenceNodes
+    );
+    providerAnswer = answer;
+    logProv(`Provider answer: ${JSON.stringify(answer).slice(0, 400)}`, "pass");
+    provFetchBtn.disabled = true;
+    provGenerateBtn.disabled = false;
+  } catch (err) {
+    logProv("Provider fetch error: " + err, "fail");
+  }
+});
+
+provGenerateBtn.addEventListener("click", async () => {
+  try {
+    const request = {
+      executor_target: "rust-native",
+      operation: "aa_generate_answer_with_citations",
+      op_version: "v1",
+      run_id: "runtime-run",
+      workflow_id: "agentic_answering.v2",
+      node_id: "generate",
+      conversation_id: "conv-1",
+      turn_node_id: null,
+      token_id: "token-1",
+      parent_token_id: null,
+      step_seq: 2,
+      state: preparedState,
+      runtime_routes: [],
+      ephemeral_context: {
+        provider_answer: providerAnswer,
+        provider_model: provModel.value
+      }
+    };
+    const effect = JSON.parse(await wasmModule.execute_conversation_step_json(JSON.stringify(request)));
+    logProv(`Generated answer: ${JSON.stringify(effect.result?.final_state?.answer ?? effect).slice(0, 600)}`, "pass");
+    provGenerateBtn.disabled = true;
+    provValidateBtn.disabled = false;
+  } catch (err) {
+    logProv("Generate error: " + err, "fail");
+  }
+});
+
+provValidateBtn.addEventListener("click", async () => {
+  try {
+    const request = {
+      executor_target: "rust-native",
+      operation: "aa_validate_or_repair_citations",
+      op_version: "v1",
+      run_id: "runtime-run",
+      workflow_id: "agentic_answering.v2",
+      node_id: "validate",
+      conversation_id: "conv-1",
+      turn_node_id: null,
+      token_id: "token-1",
+      parent_token_id: null,
+      step_seq: 3,
+      state: preparedState,
+      runtime_routes: [],
+      ephemeral_context: {}
+    };
+    const effect = JSON.parse(await wasmModule.execute_conversation_step_json(JSON.stringify(request)));
+    logProv(`Validation result: ${JSON.stringify(effect.result?.final_state?.answer ?? effect).slice(0, 600)}`, "pass");
+    provValidateBtn.disabled = true;
+  } catch (err) {
+    logProv("Validate error: " + err, "fail");
+  }
+});
+
 
 function log(msg, type) {
   const div = document.createElement("div");
@@ -193,6 +436,18 @@ loadBtn.addEventListener("click", async () => {
       memoryRecall,
       conversationEffect,
     };
+    provPrepareBtn.disabled = false;
+    provModel.addEventListener("change", () => {
+      if (provModel.value === "custom") {
+        provEndpoint.disabled = false;
+      }
+    });
+    provNvidiaPreset.addEventListener("click", () => {
+      provEndpoint.value = "https://integrate.api.nvidia.com/v1/chat/completions";
+      provModel.value = "nemotron-mini";
+      provEndpoint.disabled = false;
+      logProv("NVIDIA NIM preset: integrate.api.nvidia.com/v1/chat/completions, model nemotron-mini. Set your NVIDIA API key above.", "info");
+    });
     log("WASM module loaded (kogwistar-wasm-workbench).", "pass");
     loadBtn.disabled = true;
     initDb();
