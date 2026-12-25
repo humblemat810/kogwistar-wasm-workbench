@@ -16,10 +16,12 @@ concurrency:
 
 env:
   # The browser layer consumes the core and the application as sibling
-  # checkouts. Both pins are immutable merge commits, so a merge cannot move
-  # the gate under its own feet.
-  KOGWISTAR_REVISION: 57d73f5faa4cbc62a4de7560847ce116cde2739f
-  KOGWISTAR_LLM_WIKI_REVISION: 1200610a1a71cd2c4151f5aac6e30c230ba13863
+  # checkouts. Both pins are immutable upstream commits, so a merge cannot
+  # move the gate under its own feet.
+  # Core: v0.8.10 release tip (2026-12-23).
+  # Application: main tip with the 0.7.11 release and self-compaction merges.
+  KOGWISTAR_REVISION: 35c9e5709d45fc415fbe6aa3b6a1cceca0c35bd2
+  KOGWISTAR_LLM_WIKI_REVISION: 671e2fb2c112989c0fc1231794fa2be44a774e6a
 
 jobs:
   browser-readiness:
