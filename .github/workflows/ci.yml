@@ -20,8 +20,8 @@ env:
   # move the gate under its own feet.
   # Core: v0.8.10 release tip (2026-12-23).
   # Application: main tip with the 0.7.11 release and self-compaction merges.
-  KOGWISTAR_REVISION: 35c9e5709d45fc415fbe6aa3b6a1cceca0c35bd2
-  KOGWISTAR_LLM_WIKI_REVISION: 671e2fb2c112989c0fc1231794fa2be44a774e6a
+      KOGWISTAR_REVISION: 70f82cb34c7d61c506c5e75c00047cd5ba8ec2fa
+      KOGWISTAR_LLM_WIKI_REVISION: cc5a1c164b36ad141e0b6ed77f7b0f92672a0b47
 
 jobs:
   browser-readiness:
