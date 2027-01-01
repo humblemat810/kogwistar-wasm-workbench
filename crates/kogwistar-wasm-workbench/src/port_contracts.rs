@@ -6,7 +6,9 @@
 //! calls the shared Rust contract, and serializes the result.
 
 use kogwistar_llm_wiki_port_contracts::configuration::identity::LlmWikiIdentity;
-use kogwistar_llm_wiki_port_contracts::{ids, namespace_acl, node_history, personal_write, tool_policy, write_admission};
+use kogwistar_llm_wiki_port_contracts::{
+    ids, namespace_acl, node_history, personal_write, tool_policy, write_admission,
+};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
@@ -16,7 +18,9 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 
 fn parse_identity(identity_json: Option<String>) -> Result<Option<LlmWikiIdentity>, String> {
     match identity_json {
-        Some(text) => Ok(Some(serde_json::from_str(&text).map_err(|error| error.to_string())?)),
+        Some(text) => Ok(Some(
+            serde_json::from_str(&text).map_err(|error| error.to_string())?,
+        )),
         None => Ok(None),
     }
 }
@@ -29,7 +33,8 @@ pub fn namespace_acl_metadata_json(
     principal_id: &str,
     approved: bool,
 ) -> String {
-    namespace_acl::workspace_acl_metadata(workspace_id, graph_space, principal_id, approved).to_string()
+    namespace_acl::workspace_acl_metadata(workspace_id, graph_space, principal_id, approved)
+        .to_string()
 }
 
 /// Enforce the ACL write gate: allowed, or the fail-closed denial reason.
@@ -77,7 +82,10 @@ pub fn curated_only_lens_arguments_json(
 ) -> Result<String, JsValue> {
     let identity = parse_identity(identity_json)?;
     let arguments: Value = serde_json::from_str(arguments_json).map_err(js_error)?;
-    Ok(tool_policy::curated_only_lens_arguments(identity.as_ref(), tool_name, &arguments).to_string())
+    Ok(
+        tool_policy::curated_only_lens_arguments(identity.as_ref(), tool_name, &arguments)
+            .to_string(),
+    )
 }
 
 /// Authorize the personal-write storage target for an identity.
@@ -85,10 +93,12 @@ pub fn curated_only_lens_arguments_json(
 pub fn personal_write_authorize_json(identity_json: &str, workspace_id: &str) -> String {
     let parsed: Result<LlmWikiIdentity, _> = serde_json::from_str(identity_json);
     match parsed {
-        Ok(identity) => match personal_write::authorize_personal_write_target(&identity, workspace_id) {
-            Ok(target) => json!({ "target": target }).to_string(),
-            Err(error) => json!({ "error": error.message, "status": error.status }).to_string(),
-        },
+        Ok(identity) => {
+            match personal_write::authorize_personal_write_target(&identity, workspace_id) {
+                Ok(target) => json!({ "target": target }).to_string(),
+                Err(error) => json!({ "error": error.message, "status": error.status }).to_string(),
+            }
+        }
         Err(error) => json!({ "error": error.to_string() }).to_string(),
     }
 }
@@ -106,7 +116,8 @@ pub fn build_node_history_payload_json(
         Some(text) => Some(serde_json::from_str::<Value>(&text).map_err(js_error)?),
         None => None,
     };
-    let payload = node_history::build_node_history_payload(node_id, &events, as_of_ms, current.as_ref());
+    let payload =
+        node_history::build_node_history_payload(node_id, &events, as_of_ms, current.as_ref());
     Ok(payload.to_string())
 }
 
@@ -140,7 +151,8 @@ mod tests {
     #[test]
     fn acl_write_gate_allows_visible_and_denies_invisible() {
         let allowed: Value =
-            serde_json::from_str(&ensure_acl_write_allowed_json("node-1", true, "visible")).unwrap();
+            serde_json::from_str(&ensure_acl_write_allowed_json("node-1", true, "visible"))
+                .unwrap();
         assert_eq!(allowed["allowed"], true);
         let denied: Value = serde_json::from_str(&ensure_acl_write_allowed_json(
             "node-2",
@@ -165,9 +177,15 @@ mod tests {
     #[test]
     fn tool_gate_lets_curators_pass_and_blocks_end_user_writes() {
         let curator = authorize_tool_json(Some(identity_json("curator")), "graph_write");
-        assert_eq!(serde_json::from_str::<Value>(&curator).unwrap()["authorized"], true);
+        assert_eq!(
+            serde_json::from_str::<Value>(&curator).unwrap()["authorized"],
+            true
+        );
         let end_user = authorize_tool_json(Some(identity_json("end_user")), "graph_write");
-        assert_eq!(serde_json::from_str::<Value>(&end_user).unwrap()["authorized"], false);
+        assert_eq!(
+            serde_json::from_str::<Value>(&end_user).unwrap()["authorized"],
+            false
+        );
     }
 
     #[test]
@@ -186,7 +204,8 @@ mod tests {
     #[test]
     fn namespace_acl_metadata_is_a_json_object() {
         let metadata: Value =
-            serde_json::from_str(&namespace_acl_metadata_json("ws1", "team", "alice", true)).unwrap();
+            serde_json::from_str(&namespace_acl_metadata_json("ws1", "team", "alice", true))
+                .unwrap();
         assert!(metadata.is_object());
     }
 }
