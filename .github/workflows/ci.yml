@@ -21,7 +21,7 @@ env:
   # Core: v0.8.10 release tip (2026-12-23).
   # Application: main tip with the 0.7.11 release and self-compaction merges.
   KOGWISTAR_REVISION: 70f82cb34c7d61c506c5e75c00047cd5ba8ec2fa
-  KOGWISTAR_LLM_WIKI_REVISION: d940da62515b98dc1c150331e157b9e6abf25fff
+  KOGWISTAR_LLM_WIKI_REVISION: 46af9246fb041ee00da668319bbe4d9c20e6594d
 
 jobs:
   browser-readiness:
