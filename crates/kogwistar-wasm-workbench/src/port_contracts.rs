@@ -6,6 +6,7 @@
 //! calls the shared Rust contract, and serializes the result.
 
 use kogwistar_llm_wiki_port_contracts::configuration::identity::LlmWikiIdentity;
+use kogwistar_llm_wiki_port_contracts::lens_projection::{RetrievalMode, SemanticLensRequest};
 use kogwistar_llm_wiki_port_contracts::{
     ids, namespace_acl, node_history, personal_write, tool_policy, write_admission,
 };
@@ -23,6 +24,118 @@ fn parse_identity(identity_json: Option<String>) -> Result<Option<LlmWikiIdentit
         )),
         None => Ok(None),
     }
+}
+
+fn parse_string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_retrieval_mode(value: Option<&Value>) -> Result<RetrievalMode, String> {
+    match value.and_then(Value::as_str).unwrap_or("auto") {
+        "auto" => Ok(RetrievalMode::Auto),
+        "graph" => Ok(RetrievalMode::Graph),
+        "semantic" => Ok(RetrievalMode::Semantic),
+        "flat" => Ok(RetrievalMode::Flat),
+        other => Err(format!(
+            "retrieval_mode must be auto, graph, semantic, or flat (got '{other}')"
+        )),
+    }
+}
+
+/// Validate and normalize a semantic lens request, mirroring the Python
+/// `SemanticLensRequest` dataclass defaults and `__post_init__` validation.
+/// Returns `{"ok": true, "request": <canonical wire envelope>}` or
+/// `{"ok": false, "error": "..."}`. Projection itself (`project_bounded`)
+/// waits on the upstream `LensNode` serde derives.
+#[wasm_bindgen]
+pub fn semantic_lens_request_json(request_json: &str) -> String {
+    let raw: Value = match serde_json::from_str(request_json) {
+        Ok(value) => value,
+        Err(error) => return json!({ "ok": false, "error": error.to_string() }).to_string(),
+    };
+    let retrieval_mode = match parse_retrieval_mode(raw.get("retrieval_mode")) {
+        Ok(mode) => mode,
+        Err(error) => return json!({ "ok": false, "error": error }).to_string(),
+    };
+    let workspace_id = raw
+        .get("workspace_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let graph_spaces = {
+        let parsed = parse_string_list(raw.get("graph_spaces"));
+        if parsed.is_empty() {
+            vec![tool_policy::CURATED_KG_SPACE.to_owned()]
+        } else {
+            parsed
+        }
+    };
+    let max_nodes = raw.get("max_nodes").and_then(Value::as_u64).unwrap_or(40) as usize;
+    let similarity_threshold = raw.get("similarity_threshold").and_then(Value::as_f64);
+    let source_evidence_required = raw
+        .get("source_evidence_required")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let hop_limit = raw
+        .get("hop_limit")
+        .and_then(Value::as_u64)
+        .map(|value| value.min(u32::MAX as u64) as u32)
+        .unwrap_or(1);
+    let pinned_node_ids = parse_string_list(raw.get("pinned_node_ids"));
+    let source_watermark = raw.get("source_watermark").cloned().unwrap_or(Value::Null);
+    let as_of = raw.get("as_of").cloned().filter(|value| !value.is_null());
+    let mut request = match SemanticLensRequest::new(
+        workspace_id,
+        graph_spaces,
+        retrieval_mode,
+        max_nodes,
+        similarity_threshold,
+        source_evidence_required,
+        hop_limit,
+        pinned_node_ids,
+        source_watermark,
+        as_of,
+    ) {
+        Ok(request) => request,
+        Err(error) => return json!({ "ok": false, "error": format!("{error:?}") }).to_string(),
+    };
+    request.query_text = raw
+        .get("query_text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    request.semantic_retrieval = raw
+        .get("semantic_retrieval")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    request.retrieval_required = raw
+        .get("retrieval_required")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    request.explicit_anchor_ids = parse_string_list(raw.get("explicit_anchor_ids"));
+    request.max_edges = raw.get("max_edges").and_then(Value::as_u64).unwrap_or(80) as usize;
+    request.max_hyperedges = raw
+        .get("max_hyperedges")
+        .and_then(Value::as_u64)
+        .unwrap_or(12) as usize;
+    request.include_tombstones = raw
+        .get("include_tombstones")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    request.coalesce_binary_edges = raw
+        .get("coalesce_binary_edges")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    json!({ "ok": true, "request": request.to_dict() }).to_string()
 }
 
 /// ACL visibility metadata for a workspace graph space.
@@ -207,5 +320,65 @@ mod tests {
             serde_json::from_str(&namespace_acl_metadata_json("ws1", "team", "alice", true))
                 .unwrap();
         assert!(metadata.is_object());
+    }
+
+    #[test]
+    fn semantic_lens_request_applies_python_defaults() {
+        let minimal: Value =
+            serde_json::from_str(&semantic_lens_request_json(r#"{"workspace_id":"ws1"}"#)).unwrap();
+        assert_eq!(minimal["ok"], true);
+        assert_eq!(minimal["request"]["graph_spaces"], json!(["curated_kg"]));
+        assert_eq!(minimal["request"]["retrieval_mode"], "auto");
+        assert_eq!(minimal["request"]["hop_limit"], 1);
+        assert_eq!(minimal["request"]["max_nodes"], 40);
+        assert_eq!(minimal["request"]["max_edges"], 80);
+        assert_eq!(minimal["request"]["max_hyperedges"], 12);
+        assert_eq!(minimal["request"]["coalesce_binary_edges"], true);
+        assert_eq!(minimal["request"]["include_tombstones"], false);
+        assert_eq!(minimal["request"]["source_watermark"], Value::Null);
+    }
+
+    #[test]
+    fn semantic_lens_request_rejects_invalid_inputs() {
+        let empty_workspace: Value =
+            serde_json::from_str(&semantic_lens_request_json(r#"{"workspace_id":"  "}"#)).unwrap();
+        assert_eq!(empty_workspace["ok"], false);
+        let bad_mode: Value = serde_json::from_str(&semantic_lens_request_json(
+            r#"{"workspace_id":"ws1","retrieval_mode":"vector"}"#,
+        ))
+        .unwrap();
+        assert_eq!(bad_mode["ok"], false);
+        let threshold_conflict: Value = serde_json::from_str(&semantic_lens_request_json(
+            r#"{"workspace_id":"ws1","retrieval_mode":"graph","similarity_threshold":0.5}"#,
+        ))
+        .unwrap();
+        assert_eq!(threshold_conflict["ok"], false);
+        let hop_out_of_range: Value = serde_json::from_str(&semantic_lens_request_json(
+            r#"{"workspace_id":"ws1","hop_limit":9}"#,
+        ))
+        .unwrap();
+        assert_eq!(hop_out_of_range["ok"], false);
+        let pinned_exceed: Value = serde_json::from_str(&semantic_lens_request_json(
+            r#"{"workspace_id":"ws1","max_nodes":1,"pinned_node_ids":["a","b"]}"#,
+        ))
+        .unwrap();
+        assert_eq!(pinned_exceed["ok"], false);
+    }
+
+    #[test]
+    fn semantic_lens_request_honors_explicit_overrides() {
+        let explicit: Value = serde_json::from_str(&semantic_lens_request_json(
+            r#"{"workspace_id":"ws1","graph_spaces":["team"],"query_text":"hello","retrieval_mode":"semantic","similarity_threshold":0.25,"hop_limit":3,"max_nodes":10,"coalesce_binary_edges":false,"source_watermark":7}"#,
+        ))
+        .unwrap();
+        assert_eq!(explicit["ok"], true);
+        assert_eq!(explicit["request"]["graph_spaces"], json!(["team"]));
+        assert_eq!(explicit["request"]["query_text"], "hello");
+        assert_eq!(explicit["request"]["retrieval_mode"], "semantic");
+        assert_eq!(explicit["request"]["similarity_threshold"], 0.25);
+        assert_eq!(explicit["request"]["hop_limit"], 3);
+        assert_eq!(explicit["request"]["max_nodes"], 10);
+        assert_eq!(explicit["request"]["coalesce_binary_edges"], false);
+        assert_eq!(explicit["request"]["source_watermark"], 7);
     }
 }
