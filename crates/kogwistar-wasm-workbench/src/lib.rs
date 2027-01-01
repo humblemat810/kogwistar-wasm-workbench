@@ -22,6 +22,7 @@ pub mod authority;
 pub mod browser_services;
 pub mod data_runtime;
 pub mod durability;
+pub mod port_contracts;
 
 /// Apply a mutation through the same transaction used by proposal confirmation.
 #[wasm_bindgen]

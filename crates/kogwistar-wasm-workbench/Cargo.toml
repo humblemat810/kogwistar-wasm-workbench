@@ -23,6 +23,7 @@ futures-channel = '0.3'
 kogwistar-contracts = { path = '../../kogwistar/rust/crates/kogwistar-contracts' }
 kogwistar-conversation = { path = '../../kogwistar/rust/crates/kogwistar-conversation' }
 kogwistar-llm-wiki-memory = { path = '../../kogwistar-llm-wiki/rust/crates/kogwistar-llm-wiki-memory' }
+kogwistar-llm-wiki-port-contracts = { path = '../../kogwistar-llm-wiki/rust/crates/kogwistar-llm-wiki-port-contracts' }
 kogwistar-runtime = { path = '../../kogwistar/rust/crates/kogwistar-runtime' }
 kogwistar-store = { path = '../../kogwistar/rust/crates/kogwistar-store' }
 kogwistar-store-pglite = { path = '../../kogwistar/rust/crates/kogwistar-store-pglite' }

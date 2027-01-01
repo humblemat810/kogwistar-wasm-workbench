@@ -496,6 +496,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kogwistar-llm-wiki-port-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "kogwistar-runtime"
 version = "0.2.0"
 dependencies = [
@@ -552,6 +563,7 @@ dependencies = [
  "kogwistar-conversation",
  "kogwistar-llm-wiki-memory",
  "kogwistar-llm-wiki-observability",
+ "kogwistar-llm-wiki-port-contracts",
  "kogwistar-runtime",
  "kogwistar-store",
  "kogwistar-store-pglite",
